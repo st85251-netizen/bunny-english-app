@@ -83,6 +83,17 @@
         <label>老師語速 <span id="p-rate-v"></span><input id="p-rate" type="range" min="0.6" max="1.1" step="0.05"></label>
         <label>老師聲音<select id="p-voice"></select></label>
         <button id="p-test-voice" class="small-btn" type="button">🔊 試聽</button>
+        <label>老師中文語音引導
+          <select id="p-zhv">
+            <option value="auto">自動逐步減少（建議）</option>
+            <option value="3">多：說明＋單字中文意思</option>
+            <option value="2">中：只說明玩法＋卡住時提示</option>
+            <option value="1">少：只在卡住時提示</option>
+            <option value="0">關閉（全英文）</option>
+          </select>
+        </label>
+        <p class="note">自動：第 1–20 天「多」→ 21–45 天「中」→ 46–75 天「少」→ 76 天後全英文</p>
+        <button id="p-test-zh" class="small-btn" type="button">🔊 試聽中文</button>
         <label>中文家長字幕
           <select id="p-zh">
             <option value="auto">自動（前 30 天顯示，之後關閉）</option>

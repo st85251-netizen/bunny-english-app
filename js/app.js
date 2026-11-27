@@ -9,7 +9,7 @@
 
   // ---------------- state ----------------
   const defaults = {
-    settings: { name: 'sweetie', rate: 0.85, voice: '', zh: 'auto', captions: true, dailyLock: true, sfx: true },
+    settings: { name: 'sweetie', rate: 0.85, voice: '', zh: 'auto', zhVoice: 'auto', captions: true, dailyLock: true, sfx: true },
     done: {}, stickers: {}, lastNewDate: '', unlockDate: '',
   };
   let S = load();
@@ -24,6 +24,12 @@
   const doneCount = () => Object.keys(S.done).length;
   const nextDay = () => { for (let d = 1; d <= 90; d++) if (!S.done[d]) return d; return null; };
   const canPlayNew = () => !S.settings.dailyLock || S.lastNewDate !== today() || S.unlockDate === today();
+  // spoken Chinese guidance level: 3 = instructions + word meanings, 2 = instructions + rescue, 1 = rescue only, 0 = off
+  const zhLevel = (day) => {
+    const v = S.settings.zhVoice;
+    if (v !== 'auto') return +v;
+    return day <= 20 ? 3 : day <= 45 ? 2 : day <= 75 ? 1 : 0;
+  };
   const zhOn = (day) => S.settings.zh === 'on' || (S.settings.zh === 'auto' && day <= 30);
 
   // ---------------- screens ----------------
@@ -110,6 +116,13 @@
         ctx.check();
         if (S.settings.captions && !(opts && opts.friend)) { bubble.textContent = text; bubble.classList.add('show'); }
         await ctx.w(Speech.say(text, opts));
+        ctx.check();
+      },
+      async zh(text, min) {
+        if (zhLevel(L.day) < (min || 1)) return;
+        ctx.check();
+        if (S.settings.captions) { bubble.textContent = text; bubble.classList.add('show'); }
+        await ctx.w(Speech.say(text, { lang: 'zh-TW' }));
         ctx.check();
       },
       hint(t) {
@@ -229,6 +242,7 @@
     $('#p-rate').value = st.rate;
     $('#p-rate-v').textContent = st.rate;
     $('#p-zh').value = st.zh;
+    $('#p-zhv').value = st.zhVoice;
     $('#p-cap').checked = st.captions;
     $('#p-lock').checked = st.dailyLock;
     $('#p-sfx').checked = st.sfx;
@@ -270,6 +284,8 @@
     $('#p-rate').oninput = (e) => { st().rate = +e.target.value; Speech.rate = st().rate; $('#p-rate-v').textContent = st().rate; save(); };
     $('#p-voice').onchange = (e) => { st().voice = e.target.value; Speech.pickVoice(st().voice); save(); };
     $('#p-zh').onchange = (e) => { st().zh = e.target.value; save(); };
+    $('#p-zhv').onchange = (e) => { st().zhVoice = e.target.value; save(); };
+    $('#p-test-zh').onclick = () => Speech.say(`${st().name}，我是兔兔老師，我們一起來玩英文！`, { lang: 'zh-TW' });
     $('#p-cap').onchange = (e) => { st().captions = e.target.checked; save(); };
     $('#p-lock').onchange = (e) => { st().dailyLock = e.target.checked; save(); };
     $('#p-sfx').onchange = (e) => { st().sfx = e.target.checked; Sfx.enabled = st().sfx; save(); };

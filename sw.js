@@ -1,5 +1,5 @@
 /* Offline cache: serve from cache, refresh in background. Bump VERSION when files change. */
-const VERSION = 'bunny-1795790944844';
+const VERSION = 'bunny-1795791252254';
 const FILES = ['./', './index.html', './css/style.css', './js/curriculum.js', './js/audio.js', './js/teacher.js', './js/activities.js', './js/app.js', './icon.svg', './manifest.webmanifest'];
 
 self.addEventListener('install', (e) => {

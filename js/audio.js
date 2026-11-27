@@ -5,6 +5,7 @@
   // ---------------- Speech ----------------
   const Speech = {
     voice: null,
+    zhVoice: null,
     rate: 0.85,
     listeners: { start: [], end: [] },
     on(ev, fn) { this.listeners[ev].push(fn); },
@@ -29,10 +30,22 @@
       }
       return (this.voice = vs[0]);
     },
+    pickZhVoice() {
+      if (!this.supported) return null;
+      const all = speechSynthesis.getVoices();
+      const tw = all.filter((v) => /zh[-_]TW/i.test(v.lang));
+      const prefs = [/mei-?jia|美佳/i, /google/i, /hsiao|曉/i, /yating|雅婷/i, /hanhan|涵涵/i];
+      for (const re of prefs) { const v = tw.find((x) => re.test(x.name)); if (v) return (this.zhVoice = v); }
+      return (this.zhVoice = tw[0] || all.find((v) => /^zh/i.test(v.lang) && !/HK|yue/i.test(v.lang)) || null);
+    },
     init(preferredName) {
       if (!this.supported) return;
       this.pickVoice(preferredName);
-      speechSynthesis.onvoiceschanged = () => { if (!this.voice || preferredName) this.pickVoice(preferredName); };
+      this.pickZhVoice();
+      speechSynthesis.onvoiceschanged = () => {
+        if (!this.voice || preferredName) this.pickVoice(preferredName);
+        if (!this.zhVoice) this.pickZhVoice();
+      };
     },
     // iOS needs the first utterance inside a user gesture
     unlock() {
@@ -45,8 +58,9 @@
     say(text, opts) {
       opts = opts || {};
       return new Promise((resolve) => {
-        const rate = opts.rate || this.rate;
-        const fallbackMs = 1800 + (text.length * 95) / rate;
+        const zh = opts.lang === 'zh-TW';
+        const rate = opts.rate || (zh ? 1 : this.rate);
+        const fallbackMs = 1800 + (text.length * (zh ? 260 : 95)) / rate;
         let done = false;
         const finish = () => {
           if (done) return;
@@ -61,10 +75,11 @@
         try {
           speechSynthesis.cancel();
           const u = new SpeechSynthesisUtterance(text);
-          u.lang = 'en-US';
-          if (this.voice) u.voice = this.voice;
+          u.lang = zh ? 'zh-TW' : 'en-US';
+          const v = zh ? this.zhVoice : this.voice;
+          if (v) u.voice = v;
           u.rate = rate;
-          u.pitch = opts.pitch || 1.15;
+          u.pitch = opts.pitch || (zh ? 1.1 : 1.15);
           u.onend = finish;
           u.onerror = finish;
           speechSynthesis.speak(u);
