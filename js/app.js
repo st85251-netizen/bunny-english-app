@@ -24,11 +24,11 @@
   const doneCount = () => Object.keys(S.done).length;
   const nextDay = () => { for (let d = 1; d <= 90; d++) if (!S.done[d]) return d; return null; };
   const canPlayNew = () => !S.settings.dailyLock || S.lastNewDate !== today() || S.unlockDate === today();
-  // spoken Chinese guidance level: 3 = instructions + word meanings, 2 = instructions + rescue, 1 = rescue only, 0 = off
+  // spoken Chinese guidance level: 4 = every English sentence explained, 3 = instructions + word meanings, 2 = instructions + rescue, 1 = rescue only, 0 = off
   const zhLevel = (day) => {
     const v = S.settings.zhVoice;
     if (v !== 'auto') return +v;
-    return day <= 20 ? 3 : day <= 45 ? 2 : day <= 75 ? 1 : 0;
+    return day <= 30 ? 4 : day <= 45 ? 3 : day <= 60 ? 2 : day <= 80 ? 1 : 0;
   };
   const zhOn = (day) => S.settings.zh === 'on' || (S.settings.zh === 'auto' && day <= 30);
 
@@ -48,7 +48,11 @@
       Sfx.enabled = S.settings.sfx;
       renderHome();
       show('screen-home');
-      setTimeout(() => Speech.say(`Hi, ${S.settings.name}! Let's play!`), 300);
+      setTimeout(async () => {
+        await Speech.say(`Hi, ${S.settings.name}! Let's play!`);
+        const nd = nextDay();
+        if (nd && zhLevel(nd) >= 3) Speech.say('嗨！我們來玩吧！按大大的粉紅色按鈕開始上課。', { lang: 'zh-TW' });
+      }, 300);
     }, { once: true });
   }
 
@@ -105,6 +109,7 @@
     const ctx = {
       root: $('#stage'),
       stage: L.stage,
+      zl: zhLevel(L.day),
       day: L.day,
       name: S.settings.name,
       sticker,
@@ -117,6 +122,7 @@
         if (S.settings.captions && !(opts && opts.friend)) { bubble.textContent = text; bubble.classList.add('show'); }
         await ctx.w(Speech.say(text, opts));
         ctx.check();
+        if (opts && opts.zh) await ctx.zh(opts.zh, opts.zmin || 4);
       },
       async zh(text, min) {
         if (zhLevel(L.day) < (min || 1)) return;
@@ -324,7 +330,13 @@
     $('#btn-stickers').onclick = () => { renderStickers(); show('screen-stickers'); };
     $('#stickers-back').onclick = () => show('screen-home');
     $('#certificate').onclick = () => $('#certificate').classList.remove('show');
-    if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(() => {});
+    if ('serviceWorker' in navigator && location.protocol === 'https:') {
+      // reload once when a new version takes over, so the tablet never keeps running old files
+      const hadController = !!navigator.serviceWorker.controller;
+      let reloaded = false;
+      navigator.serviceWorker.addEventListener('controllerchange', () => { if (hadController && !reloaded && !current) { reloaded = true; location.reload(); } });
+      navigator.serviceWorker.register('sw.js').then((r) => r.update()).catch(() => {});
+    }
     document.addEventListener('gesturestart', (e) => e.preventDefault());
   }
   boot();

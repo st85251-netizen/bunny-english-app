@@ -86,13 +86,14 @@
         <label>老師中文語音引導
           <select id="p-zhv">
             <option value="auto">自動逐步減少（建議）</option>
+            <option value="4">全部：每句英文後面都用中文解釋</option>
             <option value="3">多：說明＋單字中文意思</option>
             <option value="2">中：只說明玩法＋卡住時提示</option>
             <option value="1">少：只在卡住時提示</option>
             <option value="0">關閉（全英文）</option>
           </select>
         </label>
-        <p class="note">自動：第 1–20 天「多」→ 21–45 天「中」→ 46–75 天「少」→ 76 天後全英文</p>
+        <p class="note">自動：第 1–30 天「全部」→ 31–45 天「多」→ 46–60 天「中」→ 61–80 天「少」→ 81 天後全英文</p>
         <button id="p-test-zh" class="small-btn" type="button">🔊 試聽中文</button>
         <label>中文家長字幕
           <select id="p-zh">

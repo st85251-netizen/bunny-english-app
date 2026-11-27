@@ -206,10 +206,10 @@
         W('cup', '🥤', '杯子'),
       ],
       spots: [
-        { e: '📦', p: 'in the box' },
-        { e: '🛏️', p: 'under the bed' },
-        { e: '🪑', p: 'on the chair' },
-        { e: '🎒', p: 'in the bag' },
+        { e: '📦', p: 'in the box', z: '箱子裡面' },
+        { e: '🛏️', p: 'under the bed', z: '床底下' },
+        { e: '🪑', p: 'on the chair', z: '椅子上面' },
+        { e: '🎒', p: 'in the bag', z: '書包裡面' },
       ],
       findItems: 'prev', // hide words from earlier units
       sentences: [{ t: "Where's the cat?", e: '🐱' }, { t: 'Here it is!', e: '🎉' }],
@@ -312,7 +312,7 @@
   };
   const letterWord = (L) => {
     const [sound, word, e, zh, ends] = LETTERS[L];
-    return { en: L, letter: L, sound, word, e, zh: `${L}（${zh} ${word}）`, ends: !!ends };
+    return { en: L, letter: L, sound, word, wz: zh, e, zh: `${L}（${zh} ${word}）`, ends: !!ends };
   };
   UNITS.forEach((u) => {
     if (u.kind !== 'letter') return;
@@ -323,8 +323,18 @@
       title: 'ABC Chant',
       lines: [ls.join(', ') + '!', ...ls.map((L) => `${L} is for ${LETTERS[L][1]}. ${LETTERS[L][0]}, ${LETTERS[L][0]}, ${LETTERS[L][1]}!`)].slice(0, 5),
     };
-    u.story = ls.map((L) => ({ e: `${L}${LETTERS[L][2]}`, t: `${L} is for ${LETTERS[L][1]}!` }));
+    u.story = ls.map((L) => ({ e: `${L}${LETTERS[L][2]}`, t: `${L} is for ${LETTERS[L][1]}!`, z: `${L} 是 ${LETTERS[L][3]} 的 ${L}！` }));
+    u.chant.zh = `這首在念字母 ${ls.join('、')}，還有它們的聲音和例字。`;
     u.home = `睡前用手指在她背上寫 ${ls.join('、')}，讓她猜；或在家找「${ls.map((L) => LETTERS[L][1]).join(', ')}」這些東西，說出開頭的音。`;
+  });
+
+  // ---------------- Chinese explanations (spoken on days 1–30) ----------------
+  const ZH = {"Hello! I am Lulu.":"哈囉！我是 Lulu。","Lulu can clap. Clap, clap!":"Lulu 會拍手，拍拍拍！","Lulu can jump. Jump, jump!":"Lulu 會跳，跳跳跳！","Now Lulu sits down. Bye-bye!":"Lulu 坐下來了，掰掰！","Lulu walks to the park.":"Lulu 走路去公園。","Lulu runs. Run, run, run!":"Lulu 在跑步，跑跑跑！","Stop! A little duck!":"停！有一隻小鴨子！","Lulu and Duck dance. Hooray!":"Lulu 和小鴨子一起跳舞，好耶！","Red, red. A red apple.":"紅色，紅色的蘋果。","Blue, blue. A blue whale.":"藍色，藍色的鯨魚。","Yellow, yellow. A yellow banana.":"黃色，黃色的香蕉。","Green, green. A green frog. Ribbit!":"綠色，綠色的青蛙，呱呱！","Pink, pink. A pink flower.":"粉紅色，粉紅色的花。","Bear is hungry.":"熊熊肚子餓了。","Bear eats an apple. Crunch!":"熊熊吃蘋果，喀滋！","Bear eats a banana. Munch!":"熊熊吃香蕉，嚼嚼嚼！","Bear is happy. Yummy!":"熊熊好開心，好好吃！","The cat says meow. Hello, cat!":"貓咪喵喵叫，貓咪你好！","The dog says woof. Hello, dog!":"小狗汪汪叫，小狗你好！","The duck says quack. Hello, duck!":"鴨子呱呱叫，鴨子你好！","Let's play together!":"我們一起玩吧！","Lulu has two eyes. Blink, blink!":"Lulu 有兩個眼睛，眨眨眼！","Lulu has two long ears!":"Lulu 有兩隻長長的耳朵！","Lulu has a little nose. Sniff, sniff!":"Lulu 有一個小鼻子，聞聞聞！","Lulu has a mouth. Crunch! A carrot!":"Lulu 有一張嘴巴，喀滋！在吃紅蘿蔔！","This is my house.":"這是我的家。","This is mommy. This is daddy.":"這是媽媽，這是爸爸。","This is baby. Shh! Baby is sleeping.":"這是寶寶，噓！寶寶在睡覺。","Grandma and grandpa! Big hug!":"奶奶和爺爺！抱一個！","Lulu has a toy box.":"Lulu 有一個玩具箱。","A ball! Bounce, bounce!":"一顆球！彈彈彈！","A car! Zoom, zoom!":"一台車！咻咻咻！","A teddy bear! Lulu hugs it. Good night!":"一隻泰迪熊！Lulu 抱著它，晚安！","Panda is hungry.":"貓熊肚子餓了。","I want a cookie, please!":"我想要餅乾，請給我！","I want milk, please!":"我想要牛奶，請給我！","Thank you! Yummy!":"謝謝！好好吃！","Where's my teddy bear?":"我的泰迪熊在哪裡？","Is it in the box? No!":"在箱子裡嗎？沒有！","Is it on the chair? No!":"在椅子上嗎？沒有！","Is it under the bed? Yes! Here it is!":"在床底下嗎？有！找到了！","Lulu is happy. She has a balloon!":"Lulu 很開心，她有一顆氣球！","Oh no! The balloon flies away.":"喔不！氣球飛走了。","Lulu is sad.":"Lulu 好難過。","Bear brings the balloon. Lulu is happy again!":"熊熊把氣球拿回來，Lulu 又開心了！","One star.":"一顆星星。","Two fish.":"兩條魚。","Three ducks. Quack, quack, quack!":"三隻鴨子，呱呱呱！","Five balloons! Pop!":"五顆氣球！砰！","It's sunny. Lulu puts on her hat.":"出太陽了，Lulu 戴上帽子。","Oh! It's rainy now.":"喔！現在下雨了。","Lulu opens her umbrella.":"Lulu 打開雨傘。","Look! A rainbow!":"你看！有彩虹！","Good morning! I wake up.":"早安！我起床了。","I drink milk.":"我喝牛奶。","I go to school.":"我去上學。","I run and play with my friends.":"我和朋友一起跑跑玩玩。","I eat an apple. Yummy!":"我吃蘋果，好好吃！","Good night! I love you, mommy!":"晚安！媽媽我愛你！","Hello!":"哈囉！你好！","Jump!":"跳！","Stop!":"停！","Let's dance!":"我們來跳舞！","It's red!":"是紅色！","It's blue!":"是藍色！","I want an apple.":"我想要蘋果。","Apple, please!":"請給我蘋果！","The cat says meow!":"貓咪喵喵叫！","Hello, dog!":"小狗你好！","Touch your nose!":"摸摸你的鼻子！","I have two eyes.":"我有兩個眼睛。","I love you, mommy!":"媽媽我愛你！","I love you, daddy!":"爸爸我愛你！","I want the ball.":"我想要那顆球。","I like my teddy bear.":"我喜歡我的泰迪熊。","I want a cookie, please.":"我想要餅乾，請給我。","Thank you!":"謝謝！","Where's the cat?":"貓咪在哪裡？","Here it is!":"找到了！","I'm happy!":"我很開心！","I'm sleepy.":"我好想睡覺。","One, two, three!":"一、二、三！","I am four!":"我四歲！","It's sunny! Put on your hat.":"出太陽了！戴上你的帽子。","It's rainy! I need an umbrella.":"下雨了！我需要雨傘。"};
+  const CHANT_ZH = {"Hello Chant":"這首兒歌在說：哈囉！拍拍手、跳一跳、站起來、坐下來、揮揮手。","Walk and Stop":"這首兒歌在說：走一走，停！跑一跑，停！轉一圈，跳跳舞！","Color Chant":"這首兒歌在說：紅色、藍色、黃色、綠色、粉紅色，摸摸看！","Fruit Chant":"這首兒歌在說：蘋果、香蕉、橘子、葡萄、草莓，好好吃！","Animal Sounds":"這首兒歌在說：貓咪喵喵叫、小狗汪汪叫、鴨子呱呱叫、牛哞哞叫、小鳥啾啾叫。","My Body Chant":"這首兒歌在說：眼睛會看、耳朵會聽、鼻子會聞、嘴巴會吃。","I Love You":"這首兒歌在說：媽媽、爸爸、爺爺、奶奶、寶寶，我愛你們！","Toy Chant":"這首兒歌在說：球彈彈彈、車子咻咻咻、泰迪熊抱抱、氣球飛高高。","Please and Thank You":"這首兒歌在說：我想要餅乾、我想要牛奶，請給我，謝謝你！","Where's the Cat?":"這首兒歌在說：貓咪在哪裡？在箱子裡嗎？不是！在床底下嗎？對！找到了！","Feelings Chant":"這首兒歌在說：開心笑一笑、難過哭哭、生氣吼吼吼、想睡覺打哈欠。","Counting Chant":"這首兒歌在數數：一、二、三，一直數到十，我會數數！","Sunny and Rainy":"這首兒歌在說：出太陽戴帽子，下雨撐雨傘，冷了穿外套。"};
+  UNITS.forEach((u) => {
+    (u.story || []).forEach((p) => { if (!p.z) p.z = ZH[p.t] || ''; });
+    (u.sentences || []).forEach((x) => { if (!x.z) x.z = ZH[x.t] || ''; });
+    if (u.chant && !u.chant.zh) u.chant.zh = CHANT_ZH[u.chant.title] || '';
   });
 
   // ---------------- lesson generator ----------------
@@ -361,13 +371,13 @@
       } else {
         A.push(isAct ? { t: 'tpr', words: w.slice().reverse(), demo: false } : { t: 'tap', words: w, rounds: 4, n: 3, ask: u.ask, noHint: true });
       }
-      A.push({ t: 'say', items: stage === 1 ? sayItems(w.slice(2, 4)) : u.sentences.map((s) => ({ text: s.t, e: s.e })) });
+      A.push({ t: 'say', items: stage === 1 ? sayItems(w.slice(2, 4)) : u.sentences.map((s) => ({ text: s.t, e: s.e, z: s.z })) });
     } else {
       const pool = w.concat(...prev.map((p) => p.words.slice(0, 2)));
       A.push({ t: 'bubbles', words: pool, focus: w, rounds: 6, ask: u.ask });
       A.push({ t: 'choice', pairs: [[w[4], w[0]]], say: true });
       if (u.play === 'feed') A.push({ t: 'feed', words: w, rounds: 2, want: u.want, say: stage >= 2 });
-      if (stage >= 2) A.push({ t: 'say', items: u.sentences.slice(0, 1).map((s) => ({ text: s.t, e: s.e })) });
+      if (stage >= 2) A.push({ t: 'say', items: u.sentences.slice(0, 1).map((s) => ({ text: s.t, e: s.e, z: s.z })) });
       A.push({ t: 'chant', chant: u.chant });
     }
     A.push({ t: 'bye', party: d === 5 });
@@ -386,7 +396,7 @@
       A.push({ t: 'intro', words: w.slice(3, 5), tpl: '{En}!', recap: w.slice(0, 3) });
       A.push({ t: 'count', n: 5, item: items[1] });
       A.push({ t: 'tap', words: w.slice(0, 5), rounds: 3, n: 3, ask: u.ask });
-      A.push({ t: 'say', items: [{ text: 'One, two, three, four, five!', e: '🖐️' }] });
+      A.push({ t: 'say', items: [{ text: 'One, two, three, four, five!', e: '🖐️', z: '一、二、三、四、五！' }] });
     } else if (d === 3) {
       A.push({ t: 'intro', words: w.slice(5, 8), tpl: '{En}!' });
       A.push({ t: 'count', n: 7, item: items[2] });
@@ -396,7 +406,7 @@
       A.push({ t: 'intro', words: w.slice(8), tpl: '{En}!' });
       A.push({ t: 'count', n: 10, item: items[3] });
       A.push({ t: 'story', pages: u.story });
-      A.push({ t: 'say', items: [{ text: 'I am four!', e: '🎂' }] });
+      A.push({ t: 'say', items: [{ text: 'I am four!', e: '🎂', z: '我四歲！' }] });
     } else {
       A.push({ t: 'bubbles', words: w, rounds: 5, ask: u.ask });
       A.push({ t: 'count', n: 6, item: items[4] });
@@ -419,14 +429,14 @@
       A.push({ t: 'letter', letters: groups[d - 1] });
       A.push({ t: 'trace', letters: groups[d - 1] });
       if (d >= 2) A.push({ t: 'sound', letters: sofar(d - 1), rounds: 3 });
-      if (d === 3) A.push({ t: 'say', items: groups[2].map((L) => ({ text: `${L.en} is for ${L.word}!`, e: L.e })) });
+      if (d === 3) A.push({ t: 'say', items: groups[2].map((L) => ({ text: `${L.en} is for ${L.word}!`, e: L.e, z: `${L.en} 是 ${L.wz} 的 ${L.en}！` })) });
       if (d !== 2) A.push({ t: 'chant', chant: u.chant });
       if (d === 2) A.push({ t: 'tap', words: ru.words, rounds: 2, n: 3, ask: ru.ask, review: true });
     } else if (d === 4) {
       A.push({ t: 'story', pages: u.story });
       A.push({ t: 'sound', letters: w, rounds: 4 });
       A.push({ t: 'trace', letters: [w[w.length - 1], w[0]] });
-      A.push({ t: 'say', items: [{ text: w.map((L) => L.en).join(', ') + '!', e: '🔤' }] });
+      A.push({ t: 'say', items: [{ text: w.map((L) => L.en).join(', ') + '!', e: '🔤', z: '一起念字母！' }] });
     } else {
       A.push({ t: 'bubbles', words: w, rounds: 5, ask: u.ask });
       A.push({ t: 'sound', letters: w, rounds: 3 });
@@ -454,7 +464,7 @@
     }
     if (d === 3) A.push({ t: 'count', n: 8, item: '🍪' });
     A.push({ t: 'story', pages: d === 5 ? u.story : (vocab[0] || units[0]).story });
-    A.push({ t: 'say', items: d === 5 ? [{ text: 'Good night! I love you!', e: '🌙' }] : (vocab[0] || unitById(7)).sentences.map((s) => ({ text: s.t, e: s.e })) });
+    A.push({ t: 'say', items: d === 5 ? [{ text: 'Good night! I love you!', e: '🌙', z: '晚安！我愛你！' }] : (vocab[0] || unitById(7)).sentences.map((s) => ({ text: s.t, e: s.e, z: s.z })) });
     A.push({ t: 'chant', chant: d === 5 ? unitById(1).chant : (vocab[vocab.length - 1] || units[0]).chant });
     A.push({ t: 'bye', party: true, final: d === 5 });
     return A;

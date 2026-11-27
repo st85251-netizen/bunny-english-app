@@ -1,4 +1,11 @@
-/* Activity players. Each is async (act, ctx) => void and never "fails" the child. */
+/* Activity players. Each is async (act, ctx) => void and never "fails" the child.
+ *
+ * Bilingual rule: English is always said first. Chinese follows via
+ *   ctx.say(en, { zh, zmin })  -> Chinese spoken when the day's Chinese level >= zmin (default 4 = days 1–30)
+ *   ctx.zh(text, min)          -> Chinese-only line (how to play / rescue)
+ * Levels: 4 every sentence explained · 3 instructions + word meanings · 2 instructions + rescue · 1 rescue · 0 off
+ * In quiz steps (tap the right one) the Chinese waits ~2.5 s so she first gets a chance to answer from English.
+ */
 (function () {
   'use strict';
 
@@ -9,12 +16,20 @@
   const np = (w) => (w.np !== undefined ? w.np : w.name ? w.en : (/^[aeiou]/i.test(w.en) ? 'an ' : 'a ') + w.en);
   const the = (w) => (w.name || w.letter ? w.en : 'the ' + w.en);
   const where = (w) => w.q || (w.name ? `Where's ${w.en}?` : w.plural ? `Where are ${the(w)}?` : `Where's ${the(w)}?`);
+  const zw = (w) => (w.letter ? `字母 ${w.letter}` : w.zh);
+  const Z = (zh, zmin) => ({ zh, zmin });
   function fill(tpl, w) {
     return (tpl || '{where}')
       .replace(/\{En\}/g, cap(w.en)).replace(/\{en\}/g, w.en)
       .replace(/\{NP\}/g, cap(np(w))).replace(/\{np\}/g, np(w))
       .replace(/\{the\}/g, the(w)).replace(/\{where\}/g, where(w))
       .replace(/\{say\}/g, w.say || cap(w.en) + '!').replace(/\{sound\}/g, w.sound || '');
+  }
+  /** Chinese explanation of a quiz prompt */
+  function zhAsk(w) {
+    if (w.letter) return `字母 ${w.letter} 在哪裡？點點看！`;
+    if (w.sound) return `誰會「${w.sound}」叫？是${w.zh}！點點看！`;
+    return `${w.en} 是「${w.zh}」，點點看是哪一個！`;
   }
   function h(tag, cls, html) {
     const e = document.createElement(tag);
@@ -57,22 +72,41 @@
       els.forEach((el) => { const f = () => done(el); hs.push([el, f]); el.addEventListener('click', f); });
     }));
   }
+  /** say an English question; on full-Chinese days, explain in Chinese if she hasn't tapped after a moment */
+  async function askTap(ctx, els, en, zh, opts) {
+    await ctx.say(en, opts);
+    const p = tapOne(els, ctx);
+    if (zh && ctx.zl >= 4) {
+      const first = await ctx.w(Promise.race([p, wait(2500).then(() => null)]));
+      if (first) return first;
+      await ctx.zh(zh, 4);
+    }
+    return p;
+  }
   function anim(el, cls, ms) { el.classList.remove(cls); void el.offsetWidth; el.classList.add(cls); setTimeout(() => el.classList.remove(cls), ms || 700); }
 
-  const PRAISE = ['Great job, {name}!', 'Yay! You did it!', 'Super!', 'Wonderful!', 'Good job!', 'Wow, {name}! Amazing!', 'Yes! Well done!', 'Hooray!'];
-  async function praise(ctx, extra) {
+  const PRAISE = [
+    ['Great job, {name}!', '{name}你好棒！'], ['Yay! You did it!', '耶！你做到了！'], ['Super!', '超棒的！'],
+    ['Wonderful!', '太厲害了！'], ['Good job!', '做得好！'], ['Wow, {name}! Amazing!', '哇，{name}好厲害！'],
+    ['Yes! Well done!', '對了！很棒！'], ['Hooray!', '好耶！'],
+  ];
+  async function praise(ctx, extraEn, extraZh) {
     Sfx.ding();
     Teacher.flash('happy', 1300);
     confetti(ctx.root, 10);
-    await ctx.say(pick(PRAISE).replace('{name}', ctx.name) + (extra ? ' ' + extra : ''));
+    const [en, zh] = pick(PRAISE).map((t) => t.replace('{name}', ctx.name));
+    await ctx.say(en + (extraEn ? ' ' + extraEn : ''), Z(zh + (extraZh ? ' ' + extraZh : '')));
   }
+  const OOPS = [['Oops! Try again.', '喔喔，再試一次。'], ['Hmm, look again.', '嗯，再看一次。'], ['Almost! Try again.', '差一點點！再試試看。'], ["Let's try again!", '我們再試一次！']];
   async function gentle(ctx) {
     Sfx.boop();
     Teacher.flash('think', 1000);
-    await ctx.say(pick(['Oops! Try again.', 'Hmm, look again.', 'Almost! Try again.', "Let's try again!"]));
+    const [en, zh] = pick(OOPS);
+    await ctx.say(en, Z(zh));
   }
-  // Chinese rescue after she gets stuck: give the meaning only after listening first
-  const rescueText = (w) => (w.letter ? `是字母 ${w.letter} 喔！` : `就是「${w.zh}」喔！`);
+  // Chinese meaning after she gets stuck (level >= 1)
+  const rescue = (ctx, w) => ctx.zh(w.letter ? `是字母 ${w.letter} 喔！` : `${w.en}，就是「${w.zh}」喔！`, 1);
+
   function layout(ctx, cls) {
     ctx.root.innerHTML = '';
     const box = h('div', 'act ' + (cls || ''));
@@ -88,7 +122,7 @@
   }
 
   // ---------- speaking moment (mic) ----------
-  async function sayMoment(ctx, box, text, visual) {
+  async function sayMoment(ctx, box, text, visual, zhMeaning) {
     const wrap = h('div', 'say-wrap');
     if (visual) wrap.appendChild(visual);
     const mic = h('button', 'mic', '🎤');
@@ -107,9 +141,9 @@
     did.onclick = () => manual('voice');
 
     for (let attempt = 0; attempt < 2; attempt++) {
-      await ctx.say(attempt === 0 ? `Say: ${text}` : `Listen. ${text}`);
-      await ctx.say('Your turn!', { rate: 0.95 });
-      if (attempt === 0) await ctx.zh('換你說說看！', 2);
+      await ctx.say(attempt === 0 ? `Say: ${text}` : `Listen. ${text}`,
+        Z(zhMeaning ? `「${text}」的意思是「${zhMeaning}」。` : '', 4));
+      await ctx.say('Your turn!', { rate: 0.95, zh: '換你說說看！對著平板大聲說。', zmin: attempt === 0 ? 2 : 4 });
       mic.classList.add('on');
       const bar = meter.querySelector('i');
       const res = await ctx.w(Promise.race([
@@ -119,7 +153,7 @@
       mic.classList.remove('on');
       bar.style.width = '0';
       if (res === 'voice') {
-        await praise(ctx, attempt ? '' : `${text}!`);
+        await praise(ctx, attempt ? '' : `${text}!`, '你說得很好！');
         return true;
       }
       if (res === 'skip') return false;
@@ -127,12 +161,12 @@
         // no mic: wait for the parent's button (or skip)
         did.classList.add('pulse');
         const r = await ctx.w(manualP);
-        if (r === 'voice') await praise(ctx);
+        if (r === 'voice') await praise(ctx, '', '你說得很好！');
         return r === 'voice';
       }
-      if (attempt === 0) { await ctx.say("That's okay!"); await ctx.zh('沒關係，再聽一次，跟著說。', 2); }
+      if (attempt === 0) await ctx.say("That's okay!", Z('沒關係！我們再聽一次，跟著說。', 2));
     }
-    await ctx.say(`Good listening! ${text}.`);
+    await ctx.say(`Good listening! ${text}.`, Z('你聽得很認真！沒說也沒關係喔。'));
     return false;
   }
 
@@ -142,35 +176,44 @@
   A.greet = async (act, ctx) => {
     const box = layout(ctx, 'greet');
     Teacher.setMood('wave');
-    const hello = ctx.stage === 1 ? `Hello, ${ctx.name}! It's me, Lulu!` : pick([`Hello, ${ctx.name}!`, `Hi, ${ctx.name}! Nice to see you!`, `Good to see you, ${ctx.name}!`]);
     box.appendChild(h('div', 'big-emoji wave-hand', '👋'));
-    await ctx.say(hello);
-    await ctx.zh(ctx.day === 1 ? `哈囉 ${ctx.name}！我是兔兔老師 Lulu，我們每天一起玩英文遊戲喔！` : `哈囉 ${ctx.name}！兔兔老師好想你！`, 2);
+    if (ctx.stage === 1) {
+      await ctx.say(`Hello, ${ctx.name}! It's me, Lulu!`, Z(`哈囉 ${ctx.name}！是我，兔兔老師 Lulu！`, 3));
+      if (ctx.day === 1) await ctx.zh('我們每天一起玩英文遊戲。老師先說英文，再說中文給你聽喔！', 2);
+    } else {
+      const [en, zh] = pick([[`Hello, ${ctx.name}!`, `哈囉 ${ctx.name}！`], [`Hi, ${ctx.name}! Nice to see you!`, `嗨 ${ctx.name}！很高興見到你！`], [`Good to see you, ${ctx.name}!`, `${ctx.name}，好高興看到你！`]]);
+      await ctx.say(en, Z(zh, 3));
+    }
     Teacher.setMood('idle');
     ctx.hint('問她今天心情如何，讓她點一個表情');
-    await ctx.say('How are you today?');
-    await ctx.zh('你今天心情怎麼樣？點一個表情告訴我！', 2);
+    await ctx.say('How are you today?', Z('你今天心情怎麼樣？', 2));
     box.innerHTML = '';
     const moods = [
-      { e: '😊', en: 'happy', reply: "You're happy! Me too!" },
-      { e: '😴', en: 'sleepy', reply: "You're sleepy? Let's wake up! Stretch, stretch!" },
-      { e: '😢', en: 'sad', reply: "Oh, you're sad. Here's a big hug!" },
+      { e: '😊', en: 'happy', zh: '開心', reply: ["You're happy! Me too!", '你很開心！老師也很開心！'] },
+      { e: '😴', en: 'sleepy', zh: '想睡覺', reply: ["You're sleepy? Let's wake up! Stretch, stretch!", '你想睡覺嗎？我們伸伸懶腰，醒過來！'] },
+      { e: '😢', en: 'sad', zh: '難過', reply: ["Oh, you're sad. Here's a big hug!", '喔，你難過啊，老師抱抱你！'] },
     ];
     const row = h('div', 'row');
     const els = moods.map((m) => { const c = card(m, { label: m.en }); row.appendChild(c); return c; });
     box.appendChild(row);
+    // introduce each face: English then Chinese meaning
+    for (let i = 0; i < moods.length; i++) {
+      anim(els[i], 'bounce');
+      await ctx.say(cap(moods[i].en) + '?', Z(`${moods[i].en} 是「${moods[i].zh}」的意思。`, 3));
+    }
+    await ctx.zh('點一個表情告訴老師！', 2);
     const chosen = await tapOne(els, ctx);
     const m = moods[els.indexOf(chosen)];
     anim(chosen, 'bounce');
     if (m.en === 'sad') box.appendChild(h('div', 'big-emoji pop-in', '🤗'));
     Teacher.flash('happy');
-    await ctx.say(m.reply);
+    await ctx.say(m.reply[0], Z(m.reply[1], 3));
     if (ctx.stage >= 2 && Math.random() < 0.6) {
       box.innerHTML = '';
-      await sayMoment(ctx, box, `I'm ${m.en}.`, card(m, { big: true }));
+      await sayMoment(ctx, box, `I'm ${m.en}.`, card(m, { big: true }), `我很${m.zh}`);
     }
-    await ctx.say(pick(["Let's play!", "Are you ready? Let's go!", "Let's have fun!"]));
-    await ctx.zh('我們開始玩吧！', 3);
+    const [en, zh] = pick([["Let's play!", '我們開始玩吧！'], ["Are you ready? Let's go!", '準備好了嗎？出發！'], ["Let's have fun!", '我們一起玩得開心！']]);
+    await ctx.say(en, Z(zh, 3));
   };
 
   A.intro = async (act, ctx) => {
@@ -179,26 +222,26 @@
       const row = h('div', 'row small');
       act.recap.forEach((w) => row.appendChild(card(w)));
       box.appendChild(row);
-      await ctx.say('Remember? ' + act.recap.map((w) => w.en).join(', ') + '!');
+      await ctx.say('Remember? ' + act.recap.map((w) => w.en).join(', ') + '!',
+        Z('還記得嗎？' + act.recap.map((w) => `${w.en} 是${zw(w)}`).join('，') + '。', 3));
       box.innerHTML = '';
     }
+    await ctx.zh('我們來認識新的英文！', 3);
     for (const w of act.words) {
       box.innerHTML = '';
       const c = card(w, { big: true, dots: !!w.num });
       c.classList.add('pop-in');
       box.appendChild(c);
       ctx.hint(w.zh);
-      await ctx.say(fill(act.tpl || "Look! It's {np}. {En}!", w));
-      await ctx.zh(`${w.en}，就是「${w.zh}」。`, 3);
-      await ctx.say(`${cap(w.en)}. Touch it!`, { rate: 0.75 });
-      if (w === act.words[0]) await ctx.zh('用手指摸摸看！', 2);
+      await ctx.say(fill(act.tpl || "Look! It's {np}. {En}!", w), Z(`你看！${w.en} 就是「${w.zh}」的意思。`, 3));
+      await ctx.say(`${cap(w.en)}. Touch it!`, { rate: 0.75, zh: '用手指摸摸看！', zmin: w === act.words[0] ? 2 : 4 });
       const finger = h('div', 'finger', '👆');
       box.appendChild(finger);
       await tapOne([c], ctx);
       finger.remove();
       anim(c, 'bounce');
       Sfx.pop();
-      await ctx.say(`${cap(w.en)}!`, { rate: 0.75 });
+      await ctx.say(`${cap(w.en)}!`, { rate: 0.75, zh: `${w.zh}！`, zmin: 4 });
       if (w.num) { await countDots(c, w.num, ctx); }
       confetti(ctx.root, 6);
       await wait(300);
@@ -229,29 +272,28 @@
       box.appendChild(row);
       ctx.hint(target.zh);
       if (r === 0) await ctx.zh('仔細聽喔，老師說哪一個，你就點哪一個！', 2);
-      await ctx.say(prompt);
+      let el = await askTap(ctx, els, prompt, zhAsk(target));
       let miss = 0;
-      for (;;) {
-        const el = await tapOne(els, ctx);
-        if (el.dataset.en === target.en) { anim(el, 'bounce'); break; }
+      while (el.dataset.en !== target.en) {
         miss++;
         anim(el, 'shake');
         await gentle(ctx);
         if (miss >= hintAfter) {
-          const right = els.find((e) => e.dataset.en === target.en);
-          right.classList.add('glow');
-          await ctx.say(`Here! ${cap(target.en)}!`);
-          await ctx.zh(`${target.en}，${rescueText(target)}`, 1);
-        } else await ctx.say(prompt);
+          els.find((e) => e.dataset.en === target.en).classList.add('glow');
+          await ctx.say(`Here! ${cap(target.en)}!`, Z('在這裡！'));
+          await rescue(ctx, target);
+        } else await ctx.say(prompt, Z(zhAsk(target)));
+        el = await tapOne(els, ctx);
       }
-      await praise(ctx, `${cap(target.en)}!`);
+      anim(el, 'bounce');
+      await praise(ctx, `${cap(target.en)}!`, `${zw(target)}！`);
     }
     ctx.hint('');
   };
 
   A.tpr = async (act, ctx) => {
     const box = layout(ctx, 'tpr');
-    await ctx.zh(act.demo ? '站起來！跟著老師一起做動作，做完按綠色按鈕。' : '仔細聽英文，老師說什麼，你就做什麼動作！', 2);
+    await ctx.zh(act.demo ? '站起來！跟著老師一起做動作，做完按綠色按鈕。' : '仔細聽英文，老師說什麼，你就做什麼動作！做完按綠色按鈕。', 2);
     for (const w of shuffle(act.words).slice(0, act.rounds || act.words.length)) {
       box.innerHTML = '';
       const c = card(w, { big: true });
@@ -261,8 +303,8 @@
       if (!act.demo) box.appendChild(h('div', 'big-emoji listen', '👂'));
       ctx.hint(act.demo ? `${w.zh}（跟著做動作）` : `只聽英文做動作：${w.zh}`);
       Teacher.setMood(act.demo ? 'jump' : 'idle');
-      await ctx.say(act.demo ? `${w.say} Do it with me!` : `Listen! ${w.say}`);
-      if (act.demo) await ctx.zh(`${w.zh}！`, 3);
+      if (act.demo) await ctx.say(`${w.say} Do it with me!`, Z(`${w.zh}！跟老師一起做！`, 3));
+      else await ctx.say(`Listen! ${w.say}`);
       Teacher.setMood('idle');
       const done = h('button', 'done-btn', '✓ I did it!');
       done.type = 'button';
@@ -270,9 +312,15 @@
       const tools = h('div', 'row');
       tools.append(again, done);
       box.appendChild(tools);
-      await tapOne([done], ctx);
+      // listen-only: give her a moment to act on the English first, then explain
+      const doneP = tapOne([done], ctx);
+      if (!act.demo && ctx.zl >= 4) {
+        const first = await ctx.w(Promise.race([doneP, wait(3000).then(() => null)]));
+        if (!first) await ctx.zh(`老師說「${w.zh}」，做做看！`, 4);
+      }
+      await doneP;
       if (!act.demo) { c.classList.remove('hidden-card'); c.classList.add('pop-in'); box.querySelector('.listen')?.remove(); }
-      await praise(ctx, w.say);
+      await praise(ctx, w.say, `${w.zh}！`);
     }
     ctx.hint('');
   };
@@ -288,7 +336,7 @@
       box.appendChild(row);
       const q = `${cap(pair[0].en)} or ${pair[1].en}?`;
       ctx.hint(`二選一：${pair[0].zh} 還是 ${pair[1].zh}？選哪個都對`);
-      await ctx.say(q);
+      await ctx.say(q, Z(`${pair[0].en} 是${zw(pair[0])}，${pair[1].en} 是${zw(pair[1])}。`, 4));
       await ctx.zh('你喜歡哪一個？選一個！', 2);
       const el = await tapOne(els, ctx);
       const w = pair[els.indexOf(el)];
@@ -296,11 +344,11 @@
       anim(el, 'bounce');
       Sfx.ding();
       Teacher.flash('happy');
-      await ctx.say(`${cap(w.en)}! Good choice!`);
+      await ctx.say(`${cap(w.en)}! Good choice!`, Z(`你選了${zw(w)}！選得好！`));
       if (act.say) {
         box.innerHTML = '';
-        const text = ctx.stage >= 3 && !w.letter && !w.num && !w.say && !w.q && !w.name ? `I want ${np(w)}.` : cap(w.en);
-        await sayMoment(ctx, box, text, card(w, { big: true }));
+        const want = ctx.stage >= 3 && !w.letter && !w.num && !w.say && !w.q && !w.name;
+        await sayMoment(ctx, box, want ? `I want ${np(w)}.` : cap(w.en), card(w, { big: true }), want ? `我想要${w.zh}` : zw(w));
       }
     }
     ctx.hint('');
@@ -310,10 +358,11 @@
     const box = layout(ctx, 'say');
     if (ctx.stage === 1) ctx.hint('開口時間：不說也沒關係，聽就是學習（沉默期）');
     else ctx.hint('鼓勵她跟著說，說任何聲音都算');
+    await ctx.zh('開口時間！老師說完，換你跟著說。', 2);
     for (const it of act.items) {
       box.innerHTML = '';
       const vis = it.w ? card(it.w, { big: true }) : h('div', 'big-emoji', it.e || '💬');
-      await sayMoment(ctx, box, it.text, vis);
+      await sayMoment(ctx, box, it.text, vis, it.w ? zw(it.w) : it.z);
     }
     ctx.hint('');
   };
@@ -322,7 +371,7 @@
     const box = layout(ctx, 'feed');
     const friend = pick([{ e: '🐻', n: 'Bear', zh: '熊熊' }, { e: '🐼', n: 'Panda', zh: '貓熊' }, { e: '🐵', n: 'Monkey', zh: '小猴子' }, { e: '🐷', n: 'Piggy', zh: '小豬' }]);
     const order = shuffle(act.words);
-    const fsay = (t) => ctx.say(t, { pitch: 1.6, rate: 0.9, friend: true });
+    const fsay = (t, zh) => ctx.say(t, { pitch: 1.6, rate: 0.9, friend: true, zh });
     for (let r = 0; r < (act.rounds || 2); r++) {
       const target = order[r % order.length];
       box.innerHTML = '';
@@ -333,36 +382,34 @@
       const els = opts.map((w) => { const c = card(w); row.appendChild(c); return c; });
       box.appendChild(row);
       if (r === 0) {
-        await ctx.say(`This is ${friend.n}. ${friend.n} is hungry!`);
-        await ctx.zh(`${friend.zh}肚子餓了！聽聽看牠想要什麼，點一下拿給牠。`, 2);
+        await ctx.say(`This is ${friend.n}. ${friend.n} is hungry!`, Z(`這是${friend.zh}，${friend.zh}肚子餓了！`, 3));
+        await ctx.zh(`聽聽看${friend.zh}想要什麼，點一下拿給牠。`, 2);
       }
       const want = fill(act.want || 'I want {np}, please.', target);
       f.querySelector('.speech').textContent = target.e;
       anim(f, 'bounce');
       ctx.hint(`扮家家酒：朋友想要 ${target.zh}`);
-      await fsay(want);
-      for (;;) {
-        const el = await tapOne(els, ctx);
-        if (el.dataset.en === target.en) {
-          el.classList.add('fly-to-friend');
-          Sfx.munch();
-          await wait(500);
-          await fsay(pick(['Thank you! Yummy!', 'Yum, yum! Thank you!', 'Thank you so much!']));
-          break;
-        }
+      let el = await askTap(ctx, els, want, `${friend.zh}說：「我想要${target.zh}，請給我。」`, { pitch: 1.6, rate: 0.9, friend: true });
+      while (el.dataset.en !== target.en) {
         anim(el, 'shake');
         Sfx.boop();
-        await fsay(`No, thank you. ${want}`);
-        await ctx.zh(`牠想要的是 ${target.en}，${rescueText(target)}`, 1);
+        await fsay(`No, thank you. ${want}`, '不是這個喔，謝謝。');
         els.find((e) => e.dataset.en === target.en).classList.add('glow');
+        await ctx.zh(`牠想要的是 ${target.en}，就是「${target.zh}」喔！`, 1);
+        el = await tapOne(els, ctx);
       }
+      el.classList.add('fly-to-friend');
+      Sfx.munch();
+      await wait(500);
+      const [ten, tzh] = pick([['Thank you! Yummy!', '謝謝！好好吃！'], ['Yum, yum! Thank you!', '嗯嗯好吃！謝謝你！'], ['Thank you so much!', '非常謝謝你！']]);
+      await fsay(ten, tzh);
       Sfx.ding();
       confetti(ctx.root, 8);
       if (act.say) {
         box.innerHTML = '';
         ctx.hint('換她說：I want ..., please.');
-        await ctx.say(`Now you, ${ctx.name}!`);
-        await sayMoment(ctx, box, want, card(target, { big: true }));
+        await ctx.say(`Now you, ${ctx.name}!`, Z(`現在換 ${ctx.name} 說！`, 2));
+        await sayMoment(ctx, box, want, card(target, { big: true }), `我想要${target.zh}，請給我`);
       }
     }
     ctx.hint('');
@@ -389,7 +436,7 @@
       box.prepend(earButton(ctx, () => q));
       ctx.hint(`找找看：${target.zh} 在哪裡？`);
       if (r === 0) await ctx.zh('東西藏起來了！猜猜看在哪裡，點點看！', 2);
-      await ctx.say(q);
+      await ctx.say(q, Z(`${target.zh}在哪裡呢？`));
       for (;;) {
         const el = await tapOne(els.filter((e) => !e.classList.contains('open')), ctx);
         const i = els.indexOf(el);
@@ -398,11 +445,13 @@
           el.querySelector('.hid').textContent = target.e;
           Sfx.cheer();
           const p = spots[i].p;
-          await ctx.say(p ? `Here it is! ${cap(the(target))} is ${p}!` : `Here it is! ${cap(the(target))}!`);
+          await ctx.say(p ? `Here it is! ${cap(the(target))} is ${p}!` : `Here it is! ${cap(the(target))}!`,
+            Z(p ? `找到了！${target.zh}在${spots[i].z}！` : `找到了！是${target.zh}！`));
           break;
         }
         el.querySelector('.hid').textContent = '💨';
-        await ctx.say(pick(['No, not here!', 'Hmm, not here.', 'Nope! Where is it?']));
+        const [en, zh] = pick([['No, not here!', '不在這裡！'], ['Hmm, not here.', '嗯，這裡沒有。'], ['Nope! Where is it?', '沒有耶！在哪裡呢？']]);
+        await ctx.say(en, Z(zh));
       }
       await praise(ctx);
     }
@@ -420,8 +469,8 @@
     box.appendChild(clap);
     ctx.hint('兒歌時間：一起拍手、跟著念');
     for (let pass = 0; pass < 2; pass++) {
-      await ctx.say(pass === 0 ? "Let's chant! Listen." : `Your turn! Chant with me, ${ctx.name}! Clap, clap!`);
-      await ctx.zh(pass === 0 ? '兒歌時間！先聽老師念，可以按拍手按鈕。' : '換你一起念，跟著拍手！', 2);
+      if (pass === 0) await ctx.say("Let's chant! Listen.", Z('兒歌時間！先聽老師念，可以按拍手按鈕。', 2));
+      else await ctx.say(`Your turn! Chant with me, ${ctx.name}! Clap, clap!`, Z('換你一起念，跟著拍手！', 2));
       for (const d of lines) {
         d.classList.add('now');
         Teacher.setMood('jump');
@@ -431,6 +480,7 @@
       }
       Teacher.setMood('idle');
       lines.forEach((d) => d.classList.remove('sung'));
+      if (pass === 0 && ch.zh) await ctx.zh(ch.zh, 4); // explain the whole chant once, keeps the rhythm intact
     }
     await praise(ctx);
     ctx.hint('');
@@ -439,22 +489,21 @@
   A.story = async (act, ctx) => {
     const box = layout(ctx, 'story');
     ctx.hint('故事時間：讓她自己按箭頭翻頁');
-    await ctx.say('Story time!');
-    await ctx.zh('故事時間！聽完故事，按箭頭翻到下一頁。', 2);
+    await ctx.say('Story time!', Z('故事時間！聽完一頁，按箭頭翻到下一頁。', 2));
     for (let i = 0; i < act.pages.length; i++) {
       const pg = act.pages[i];
       box.innerHTML = '';
       const page = h('div', 'page pop-in', `<div class="scene">${pg.e}</div><div class="page-text">${pg.t}</div>`);
       box.appendChild(page);
       page.addEventListener('click', () => Speech.say(pg.t, { rate: 0.8 }));
-      await ctx.say(pg.t, { rate: 0.8 });
+      await ctx.say(pg.t, { rate: 0.8, zh: pg.z });
       const next = h('button', 'next-btn pulse', i === act.pages.length - 1 ? '⭐' : '➜');
       next.type = 'button';
       box.appendChild(next);
       await tapOne([next], ctx);
     }
     box.innerHTML = '<div class="big-emoji pop-in">📖✨</div>';
-    await ctx.say('The end!');
+    await ctx.say('The end!', Z('故事說完了！'));
     await praise(ctx);
     ctx.hint('');
   };
@@ -462,7 +511,10 @@
   A.bubbles = async (act, ctx) => {
     const box = layout(ctx, 'bubbles');
     const focus = shuffle(act.focus || act.words);
-    if (act.review) await ctx.say(pick(["Let's remember!", 'Do you remember these?', 'Warm up time!']));
+    if (act.review) {
+      const [en, zh] = pick([["Let's remember!", '我們來複習！'], ['Do you remember these?', '你還記得這些嗎？'], ['Warm up time!', '暖身時間！']]);
+      await ctx.say(en, Z(zh, 3));
+    }
     for (let r = 0; r < (act.rounds || 4); r++) {
       const target = focus[r % focus.length];
       const others = shuffle(act.words.filter((x) => x.en !== target.en)).slice(0, 2);
@@ -479,25 +531,22 @@
       box.appendChild(earButton(ctx, () => prompt));
       ctx.hint(target.zh);
       if (r === 0) await ctx.zh('泡泡飛出來了！把老師說的那一個戳破！', 2);
-      await ctx.say(prompt);
+      let el = await askTap(ctx, els, prompt, zhAsk(target));
       let miss = 0;
-      for (;;) {
-        const el = await tapOne(els, ctx);
-        if (el.dataset.en === target.en) {
-          el.classList.add('popped');
-          Sfx.pop();
-          break;
-        }
+      while (el.dataset.en !== target.en) {
         miss++;
         anim(el, 'shake');
         Sfx.boop();
         if (miss >= 2) {
           els.find((e) => e.dataset.en === target.en).classList.add('glow');
-          await ctx.zh(`${target.en}，${rescueText(target)}`, 1);
+          await rescue(ctx, target);
         }
-        await ctx.say(prompt);
+        await ctx.say(prompt, Z(zhAsk(target)));
+        el = await tapOne(els, ctx);
       }
-      await praise(ctx, cap(target.en) + '!');
+      el.classList.add('popped');
+      Sfx.pop();
+      await praise(ctx, cap(target.en) + '!', `${zw(target)}！`);
     }
     ctx.hint('');
   };
@@ -517,8 +566,7 @@
     const counter = h('div', 'counter', '');
     box.appendChild(counter);
     ctx.hint('一個一個點，一起數');
-    await ctx.say(`How many? Let's count! Touch them one by one.`);
-    await ctx.zh('我們來數數！一個一個點，跟老師一起數。', 2);
+    await ctx.say(`How many? Let's count! Touch them one by one.`, Z('有幾個呢？我們來數數！一個一個點，跟老師一起用英文數。', 2));
     let k = 0;
     await ctx.w(new Promise((res) => {
       items.forEach((b) => b.addEventListener('click', () => {
@@ -531,7 +579,7 @@
         if (k === act.n) setTimeout(res, 700);
       }));
     }));
-    await ctx.say(`${cap(words[act.n - 1])}! ${cap(words[act.n - 1])}!`);
+    await ctx.say(`${cap(words[act.n - 1])}! ${cap(words[act.n - 1])}!`, Z(`${words[act.n - 1]} 就是 ${act.n}，一共 ${act.n} 個！`, 3));
     await praise(ctx);
     ctx.hint('');
   };
@@ -544,18 +592,16 @@
       c.classList.add('pop-in');
       box.appendChild(c);
       ctx.hint(`字母 ${L.letter}：唸名稱、發音、例字`);
-      await ctx.say(`This is ${L.letter}. Big ${L.letter}, little ${L.letter.toLowerCase()}.`);
-      await ctx.zh(`這是字母 ${L.letter}，聽聽看它的聲音。`, 3);
+      await ctx.say(`This is ${L.letter}. Big ${L.letter}, little ${L.letter.toLowerCase()}.`, Z(`這是字母 ${L.letter}，大寫 ${L.letter}，小寫 ${L.letter.toLowerCase()}。`, 3));
       const pic = card(L, { pic: true, label: L.word });
       pic.classList.add('pop-in');
       box.appendChild(pic);
-      if (L.ends) await ctx.say(`${L.letter} says ${L.sound}, like in ${L.word}! ${L.word}!`, { rate: 0.75 });
-      else await ctx.say(`${L.letter} says ${L.sound}, ${L.sound}. ${L.sound}, ${L.sound}, ${L.word}!`, { rate: 0.75 });
-      await ctx.say(`Touch ${L.letter}!`);
-      if (L === act.letters[0]) await ctx.zh('摸摸看這個字母！', 2);
+      if (L.ends) await ctx.say(`${L.letter} says ${L.sound}, like in ${L.word}! ${L.word}!`, { rate: 0.75, zh: `${L.word} 是${L.wz}，最後的聲音就是 ${L.letter}。`, zmin: 3 });
+      else await ctx.say(`${L.letter} says ${L.sound}, ${L.sound}. ${L.sound}, ${L.sound}, ${L.word}!`, { rate: 0.75, zh: `${L.word} 是${L.wz}，開頭的聲音就是 ${L.letter}。`, zmin: 3 });
+      await ctx.say(`Touch ${L.letter}!`, { zh: `摸摸看字母 ${L.letter}！`, zmin: L === act.letters[0] ? 2 : 4 });
       await tapOne([c], ctx);
       anim(c, 'bounce');
-      await ctx.say(`${L.letter}! ${L.word}!`);
+      await ctx.say(`${L.letter}! ${L.word}!`, Z(`${L.letter}！${L.wz}！`));
       confetti(ctx.root, 6);
     }
     ctx.hint('');
@@ -578,17 +624,14 @@
       box.prepend(earButton(ctx, () => q));
       ctx.hint(`哪一個是 ${T.letter} 的音開頭？`);
       if (r === 0) await ctx.zh('聽聽看開頭的聲音，是哪一個圖片？', 2);
-      await ctx.say(q, { rate: 0.75 });
-      let miss = 0;
-      for (;;) {
-        const el = await tapOne(els, ctx);
-        if (el.dataset.en === T.en) break;
-        miss++;
+      let el = await askTap(ctx, els, q, `哪一個的開頭聲音是 ${T.letter}？`, { rate: 0.75 });
+      while (el.dataset.en !== T.en) {
         anim(el, 'shake');
         await gentle(ctx);
-        if (miss >= 1) els.find((e) => e.dataset.en === T.en).classList.add('glow');
+        els.find((e) => e.dataset.en === T.en).classList.add('glow');
+        el = await tapOne(els, ctx);
       }
-      await praise(ctx, `${T.sound}, ${T.sound}, ${T.word}!`);
+      await praise(ctx, `${T.sound}, ${T.sound}, ${T.word}!`, `${T.word} 是${T.wz}！`);
     }
     ctx.hint('');
   };
@@ -626,10 +669,9 @@
       });
       cv.addEventListener('pointerup', () => { drawing = false; });
       ctx.hint(`用手指描字母 ${L.letter}（畫完按 ✓）`);
-      await ctx.say(`Let's draw ${L.letter}! Use your finger.`);
-      await ctx.zh(`用手指沿著字母 ${L.letter} 畫畫看，畫完按綠色勾勾。`, 2);
+      await ctx.say(`Let's draw ${L.letter}! Use your finger.`, Z(`用手指沿著字母 ${L.letter} 畫畫看，畫完按綠色勾勾。`, 2));
       await tapOne([done], ctx);
-      await praise(ctx, `Beautiful ${L.letter}!`);
+      await praise(ctx, `Beautiful ${L.letter}!`, `${L.letter} 畫得好漂亮！`);
     }
     ctx.hint('');
   };
@@ -642,14 +684,12 @@
     confetti(ctx.root, 24);
     Teacher.setMood('jump');
     if (act.final) {
-      await ctx.say(`Wow, ${ctx.name}! You finished ninety days! You are an English superstar!`);
+      await ctx.say(`Wow, ${ctx.name}! You finished ninety days! You are an English superstar!`, Z('哇！你完成九十天了！你是英文小超人！', 1));
       ctx.showCertificate();
-    } else if (act.party) await ctx.say(`Party day! You get a special sticker! Hooray, ${ctx.name}!`);
-    else await ctx.say(`You get a sticker! Great job today, ${ctx.name}!`);
-    await ctx.zh(act.final ? '你完成九十天了！你是英文小超人！' : '你好棒！得到一張貼紙！', 2);
+    } else if (act.party) await ctx.say(`Party day! You get a special sticker! Hooray, ${ctx.name}!`, Z('今天是派對日！你得到一張特別的貼紙！好耶！', 2));
+    else await ctx.say(`You get a sticker! Great job today, ${ctx.name}!`, Z('你得到一張貼紙！今天表現得好棒！', 2));
     Teacher.setMood('wave');
-    await ctx.say(`Bye-bye, ${ctx.name}! See you tomorrow!`);
-    await ctx.zh('掰掰！明天再一起玩喔！', 2);
+    await ctx.say(`Bye-bye, ${ctx.name}! See you tomorrow!`, Z(`掰掰 ${ctx.name}！明天再一起玩喔！`, 2));
     Teacher.setMood('idle');
   };
 
