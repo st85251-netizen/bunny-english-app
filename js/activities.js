@@ -95,7 +95,9 @@
     Teacher.flash('happy', 1300);
     confetti(ctx.root, 10);
     const [en, zh] = pick(PRAISE).map((t) => t.replace('{name}', ctx.name));
-    await ctx.say(en + (extraEn ? ' ' + extraEn : ''), Z(zh + (extraZh ? ' ' + extraZh : '')));
+    // said as separate lines so each one can be a recorded clip
+    await ctx.say(en, Z(zh));
+    if (extraEn) await ctx.say(extraEn, Z(extraZh || ''));
   }
   const OOPS = [['Oops! Try again.', '喔喔，再試一次。'], ['Hmm, look again.', '嗯，再看一次。'], ['Almost! Try again.', '差一點點！再試試看。'], ["Let's try again!", '我們再試一次！']];
   async function gentle(ctx) {

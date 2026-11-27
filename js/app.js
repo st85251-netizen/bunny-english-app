@@ -9,7 +9,7 @@
 
   // ---------------- state ----------------
   const defaults = {
-    settings: { name: 'sweetie', rate: 0.85, voice: '', zh: 'auto', zhVoice: 'auto', captions: true, dailyLock: true, sfx: true },
+    settings: { name: 'sweetie', rate: 0.85, voice: '', zh: 'auto', zhVoice: 'auto', captions: true, dailyLock: true, sfx: true, recorded: true },
     done: {}, stickers: {}, lastNewDate: '', unlockDate: '',
   };
   let S = load();
@@ -45,13 +45,16 @@
       Speech.unlock();
       Speech.init(S.settings.voice);
       Speech.rate = S.settings.rate;
+      Speech.name = S.settings.name;
+      Speech.recorded = S.settings.recorded;
       Sfx.enabled = S.settings.sfx;
+      Speech.prefetch(0);
       renderHome();
       show('screen-home');
       setTimeout(async () => {
         await Speech.say(`Hi, ${S.settings.name}! Let's play!`);
         const nd = nextDay();
-        if (nd && zhLevel(nd) >= 3) Speech.say('嗨！我們來玩吧！按大大的粉紅色按鈕開始上課。', { lang: 'zh-TW' });
+        if (nd && zhLevel(nd) >= 3 && $('#screen-home').classList.contains('active')) Speech.say('嗨！我們來玩吧！按大大的粉紅色按鈕開始上課。', { lang: 'zh-TW' });
       }, 300);
     }, { once: true });
   }
@@ -148,6 +151,7 @@
     $('#zh-hint').classList.remove('show');
     $('#lesson-title').textContent = `Day ${day} · ${L.title}`;
     const sticker = C.STICKERS[(day - 1) % C.STICKERS.length];
+    Speech.prefetch(day);
     const ctx = makeCtx(L, sticker);
     current = ctx;
     const prog = $('#progress');
@@ -252,6 +256,8 @@
     $('#p-cap').checked = st.captions;
     $('#p-lock').checked = st.dailyLock;
     $('#p-sfx').checked = st.sfx;
+    $('#p-rec').checked = st.recorded;
+    $('#p-rec-info').textContent = Speech.manifest ? `已有 ${Object.keys(Speech.manifest.clips || {}).length} 句標準發音錄音` : '目前沒有錄音檔，使用平板內建聲音';
     const vs = $('#p-voice');
     vs.innerHTML = '<option value="">自動選擇</option>';
     Speech.voices().forEach((v) => {
@@ -286,7 +292,8 @@
     $('#btn-parent').onclick = () => parentGate(() => { renderParent(); show('screen-parent'); });
     $('#p-back').onclick = () => { renderHome(); show('screen-home'); };
     const st = () => S.settings;
-    $('#p-name').onchange = (e) => { st().name = e.target.value.trim() || 'sweetie'; save(); };
+    $('#p-name').onchange = (e) => { st().name = e.target.value.trim() || 'sweetie'; Speech.name = st().name; save(); };
+    $('#p-rec').onchange = (e) => { st().recorded = e.target.checked; Speech.recorded = st().recorded; save(); };
     $('#p-rate').oninput = (e) => { st().rate = +e.target.value; Speech.rate = st().rate; $('#p-rate-v').textContent = st().rate; save(); };
     $('#p-voice').onchange = (e) => { st().voice = e.target.value; Speech.pickVoice(st().voice); save(); };
     $('#p-zh').onchange = (e) => { st().zh = e.target.value; save(); };
@@ -324,6 +331,7 @@
 
   // ---------------- boot ----------------
   function boot() {
+    Speech.loadManifest();
     initStart();
     initLesson();
     initParent();

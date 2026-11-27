@@ -81,7 +81,9 @@
         <h3>👧 孩子設定</h3>
         <label>英文名字（老師會叫她）<input id="p-name" type="text" maxlength="20"></label>
         <label>老師語速 <span id="p-rate-v"></span><input id="p-rate" type="range" min="0.6" max="1.1" step="0.05"></label>
-        <label>老師聲音<select id="p-voice"></select></label>
+        <label class="chk"><input id="p-rec" type="checkbox"> 使用錄製的標準發音（建議）</label>
+        <p id="p-rec-info" class="note"></p>
+        <label>平板內建聲音（沒有錄音的句子才會用到）<select id="p-voice"></select></label>
         <button id="p-test-voice" class="small-btn" type="button">🔊 試聽</button>
         <label>老師中文語音引導
           <select id="p-zhv">
@@ -153,6 +155,7 @@
   </div>
 
   <script src="js/curriculum.js"></script>
+  <script src="js/clipkey.js"></script>
   <script src="js/audio.js"></script>
   <script src="js/teacher.js"></script>
   <script src="js/activities.js"></script>
