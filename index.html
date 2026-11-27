@@ -1,0 +1,149 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-title" content="Bunny English">
+  <meta name="theme-color" content="#fff4fa">
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="icon" href="icon.svg" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="icon.svg">
+  <title>Bunny English 兔兔老師</title>
+  <link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+  <!-- Start: needed so iPad/Android allow sound -->
+  <section id="screen-start" class="screen active">
+    <div id="start-lulu" class="start-lulu"></div>
+    <h1>Bunny English</h1>
+    <p class="tap-start">👆 Tap to start<br><small>點一下開始</small></p>
+  </section>
+
+  <!-- Home -->
+  <section id="screen-home" class="screen">
+    <header class="home-top">
+      <div id="home-lulu" class="home-lulu"></div>
+      <div class="home-title">
+        <h1>Bunny English</h1>
+        <p id="home-status"></p>
+      </div>
+    </header>
+    <button id="btn-play" class="play-btn" type="button">▶</button>
+    <div id="map" class="map"></div>
+    <footer class="home-bottom">
+      <button id="btn-stickers" class="round-btn" type="button">🌟 <span id="sticker-count">0</span></button>
+      <button id="btn-parent" class="round-btn small" type="button">👨‍👩‍👧 家長</button>
+    </footer>
+  </section>
+
+  <!-- Lesson -->
+  <section id="screen-lesson" class="screen">
+    <header class="lesson-top">
+      <button id="btn-exit" class="icon-btn" type="button" aria-label="home">🏠</button>
+      <div id="progress" class="progress"></div>
+      <div id="lesson-title" class="lesson-title"></div>
+    </header>
+    <div class="lesson-body">
+      <div class="teacher-wrap">
+        <div id="teacher" class="teacher"></div>
+        <div id="bubble" class="bubble"></div>
+        <div id="zh-hint" class="zh-hint"></div>
+      </div>
+      <div id="stage" class="stage"></div>
+    </div>
+    <div id="exit-confirm" class="modal">
+      <div class="modal-card">
+        <p>回到首頁？<br><small>（這堂課會中斷）</small></p>
+        <div class="row"><button id="exit-yes" class="gate-opt" type="button">✓ 是</button><button id="exit-no" class="gate-opt" type="button">✗ 繼續上課</button></div>
+      </div>
+    </div>
+  </section>
+
+  <!-- Stickers -->
+  <section id="screen-stickers" class="screen">
+    <header class="lesson-top">
+      <button id="stickers-back" class="icon-btn" type="button">⬅</button>
+      <h2>🌟 My Stickers <span id="sticker-sum"></span></h2>
+    </header>
+    <div id="sticker-grid" class="sticker-grid"></div>
+  </section>
+
+  <!-- Parent -->
+  <section id="screen-parent" class="screen parent">
+    <header class="lesson-top">
+      <button id="p-back" class="icon-btn" type="button">⬅</button>
+      <h2>家長區</h2>
+    </header>
+    <div class="parent-body">
+      <div class="panel">
+        <h3>👧 孩子設定</h3>
+        <label>英文名字（老師會叫她）<input id="p-name" type="text" maxlength="20"></label>
+        <label>老師語速 <span id="p-rate-v"></span><input id="p-rate" type="range" min="0.6" max="1.1" step="0.05"></label>
+        <label>老師聲音<select id="p-voice"></select></label>
+        <button id="p-test-voice" class="small-btn" type="button">🔊 試聽</button>
+        <label>中文家長字幕
+          <select id="p-zh">
+            <option value="auto">自動（前 30 天顯示，之後關閉）</option>
+            <option value="on">一直顯示</option>
+            <option value="off">關閉（全英文）</option>
+          </select>
+        </label>
+        <label class="chk"><input id="p-cap" type="checkbox"> 顯示英文字幕（老師說的話）</label>
+        <label class="chk"><input id="p-sfx" type="checkbox"> 音效</label>
+      </div>
+      <div class="panel">
+        <h3>⏰ 螢幕時間</h3>
+        <label class="chk"><input id="p-lock" type="checkbox"> 每天只能上一堂新課（建議）</label>
+        <button id="p-unlock" class="small-btn" type="button">🔓 今天再解鎖一課</button>
+        <h3>🎤 麥克風</h3>
+        <p class="note">只偵測「有沒有出聲」來鼓勵開口，<b>不錄音、不上傳、不判斷對錯</b>。</p>
+        <button id="p-mic" class="small-btn" type="button">測試麥克風</button>
+        <p id="p-mic-out" class="note"></p>
+      </div>
+      <div class="panel wide">
+        <h3>📈 學習進度</h3>
+        <p id="p-progress"></p>
+        <label>選擇課程<select id="p-jump"></select></label>
+        <div class="row left">
+          <button id="p-play" class="small-btn" type="button">▶ 播放這一課（陪玩/重玩）</button>
+          <button id="p-mark" class="small-btn" type="button">⏩ 從這一課開始（前面標記完成）</button>
+        </div>
+        <ol id="p-units" class="units"></ol>
+      </div>
+      <div class="panel wide">
+        <h3>🔒 隱私</h3>
+        <p class="note">所有進度只存在這台平板（localStorage），沒有帳號、廣告、追蹤或外部連結。</p>
+        <button id="p-reset" class="small-btn danger" type="button">清除全部進度</button>
+      </div>
+    </div>
+  </section>
+
+  <!-- Parent gate -->
+  <div id="gate" class="modal">
+    <div class="modal-card">
+      <p class="q"></p>
+      <div class="opts row"></div>
+    </div>
+  </div>
+
+  <!-- Certificate -->
+  <div id="certificate" class="modal cert">
+    <div class="modal-card cert-card">
+      <div class="cert-top">🏆 Certificate 🏆</div>
+      <div class="cert-sub">English Superstar</div>
+      <div class="cert-name"></div>
+      <p>finished 90 days of Bunny English!<br>完成 90 天兔兔老師英文課程</p>
+      <div class="cert-date"></div>
+      <div class="cert-sign">🐰 Teacher Lulu</div>
+    </div>
+  </div>
+
+  <script src="js/curriculum.js"></script>
+  <script src="js/audio.js"></script>
+  <script src="js/teacher.js"></script>
+  <script src="js/activities.js"></script>
+  <script src="js/app.js"></script>
+</body>
+</html>

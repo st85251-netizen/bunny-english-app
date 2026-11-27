@@ -1,0 +1,315 @@
+/* App shell: screens, progress storage, lesson runner, parent area. */
+(function () {
+  'use strict';
+  const { h, shuffle } = window.ActUtil;
+  const C = window.Curriculum;
+  const KEY = 'bunny-english-v1';
+  const $ = (s) => document.querySelector(s);
+  const today = () => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
+
+  // ---------------- state ----------------
+  const defaults = {
+    settings: { name: 'sweetie', rate: 0.85, voice: '', zh: 'auto', captions: true, dailyLock: true, sfx: true },
+    done: {}, stickers: {}, lastNewDate: '', unlockDate: '',
+  };
+  let S = load();
+  function load() {
+    try {
+      const s = JSON.parse(localStorage.getItem(KEY) || '{}');
+      return Object.assign({}, defaults, s, { settings: Object.assign({}, defaults.settings, s.settings || {}) });
+    } catch (e) { return JSON.parse(JSON.stringify(defaults)); }
+  }
+  function save() { localStorage.setItem(KEY, JSON.stringify(S)); }
+
+  const doneCount = () => Object.keys(S.done).length;
+  const nextDay = () => { for (let d = 1; d <= 90; d++) if (!S.done[d]) return d; return null; };
+  const canPlayNew = () => !S.settings.dailyLock || S.lastNewDate !== today() || S.unlockDate === today();
+  const zhOn = (day) => S.settings.zh === 'on' || (S.settings.zh === 'auto' && day <= 30);
+
+  // ---------------- screens ----------------
+  function show(id) {
+    document.querySelectorAll('.screen').forEach((s) => s.classList.toggle('active', s.id === id));
+  }
+
+  // ---------------- start ----------------
+  function initStart() {
+    $('#start-lulu').innerHTML = window.LULU_SVG;
+    $('#screen-start').addEventListener('click', () => {
+      Sfx.unlock();
+      Speech.unlock();
+      Speech.init(S.settings.voice);
+      Speech.rate = S.settings.rate;
+      Sfx.enabled = S.settings.sfx;
+      renderHome();
+      show('screen-home');
+      setTimeout(() => Speech.say(`Hi, ${S.settings.name}! Let's play!`), 300);
+    }, { once: true });
+  }
+
+  // ---------------- home ----------------
+  function renderHome() {
+    $('#home-lulu').innerHTML = window.LULU_SVG;
+    const nd = nextDay();
+    const play = $('#btn-play');
+    const status = $('#home-status');
+    const lulu = $('#home-lulu .lulu');
+    if (nd === null) {
+      play.innerHTML = '🏆 <span>All done!</span>';
+      play.disabled = false;
+      play.onclick = () => showCertificate();
+      status.textContent = `${S.settings.name} 完成了全部 90 天！`;
+    } else if (!canPlayNew()) {
+      play.innerHTML = '🌙 <span>See you tomorrow!</span>';
+      play.disabled = true;
+      lulu && lulu.classList.add('sleep');
+      status.textContent = '今天的課完成囉！明天再來找兔兔老師 🐰（家長區可解鎖）';
+    } else {
+      const L = C.LESSONS[nd - 1];
+      play.innerHTML = `▶ <span>Day ${nd}</span>`;
+      play.disabled = false;
+      play.onclick = () => runLesson(nd, false);
+      status.textContent = `第 ${nd} 天 · ${L.title}（${L.zh}）· 階段 ${L.stage}：${C.STAGES[L.stage].zh}`;
+    }
+    // map
+    const map = $('#map');
+    map.innerHTML = '';
+    C.LESSONS.forEach((L) => {
+      const b = h('button', `day s${L.stage}` + (S.done[L.day] ? ' done' : '') + (L.day === nd ? ' current' : ''));
+      b.type = 'button';
+      b.innerHTML = S.done[L.day] ? (S.stickers[L.day] || '⭐') : L.day;
+      if (L.d === 5) b.classList.add('party');
+      b.title = `Day ${L.day}: ${L.title}`;
+      b.onclick = () => { if (L.day === nd && canPlayNew()) runLesson(nd, false); else Sfx.tap(); };
+      map.appendChild(b);
+    });
+    const cur = map.querySelector('.current');
+    if (cur) setTimeout(() => cur.scrollIntoView({ block: 'center', inline: 'center', behavior: 'smooth' }), 100);
+    $('#sticker-count').textContent = doneCount();
+  }
+
+  // ---------------- lesson runner ----------------
+  const ABORT = new Error('abort');
+  let current = null;
+
+  function makeCtx(L, sticker) {
+    let rejectAbort;
+    const abortP = new Promise((_, rej) => { rejectAbort = rej; });
+    abortP.catch(() => {});
+    const bubble = $('#bubble'), hint = $('#zh-hint');
+    const ctx = {
+      root: $('#stage'),
+      stage: L.stage,
+      day: L.day,
+      name: S.settings.name,
+      sticker,
+      aborted: false,
+      abort() { ctx.aborted = true; Speech.stop(); rejectAbort(ABORT); },
+      check() { if (ctx.aborted) throw ABORT; },
+      w(p) { ctx.check(); return Promise.race([p, abortP]); },
+      async say(text, opts) {
+        ctx.check();
+        if (S.settings.captions && !(opts && opts.friend)) { bubble.textContent = text; bubble.classList.add('show'); }
+        await ctx.w(Speech.say(text, opts));
+        ctx.check();
+      },
+      hint(t) {
+        hint.textContent = t && zhOn(L.day) ? t : '';
+        hint.classList.toggle('show', !!hint.textContent);
+      },
+      showCertificate,
+    };
+    return ctx;
+  }
+
+  async function runLesson(day, replay) {
+    const L = C.LESSONS[day - 1];
+    show('screen-lesson');
+    Teacher.mount($('#teacher'));
+    $('#bubble').classList.remove('show');
+    $('#zh-hint').classList.remove('show');
+    $('#lesson-title').textContent = `Day ${day} · ${L.title}`;
+    const sticker = C.STICKERS[(day - 1) % C.STICKERS.length];
+    const ctx = makeCtx(L, sticker);
+    current = ctx;
+    const prog = $('#progress');
+    prog.innerHTML = '';
+    const dots = L.acts.map(() => { const d = h('span', 'dot'); prog.appendChild(d); return d; });
+    let finished = false;
+    try {
+      for (let i = 0; i < L.acts.length; i++) {
+        dots.forEach((d, j) => { d.classList.toggle('now', j === i); d.classList.toggle('past', j < i); });
+        const act = L.acts[i];
+        if (act.t === 'bye' && !replay) markDone(day, sticker); // count as done once she reaches goodbye
+        try {
+          await window.Activities[act.t](act, ctx);
+        } catch (e) {
+          if (e === ABORT) throw e;
+          console.error('activity failed', act.t, e); // never block the child: skip to next
+        }
+      }
+      finished = true;
+    } catch (e) {
+      if (e !== ABORT) console.error(e);
+    }
+    if (current !== ctx) return;
+    current = null;
+    if (finished) {
+      const home = h('button', 'next-btn pulse', '🏠');
+      home.type = 'button';
+      home.onclick = () => { renderHome(); show('screen-home'); };
+      $('#stage').appendChild(home);
+      const tip = h('div', 'parent-tip', `<b>今日在家延伸（家長）</b><br>${L.home}`);
+      $('#stage').appendChild(tip);
+    }
+  }
+
+  function markDone(day, sticker) {
+    if (S.done[day]) return;
+    S.done[day] = today();
+    S.stickers[day] = sticker;
+    S.lastNewDate = today();
+    save();
+  }
+
+  function initLesson() {
+    const confirmBox = $('#exit-confirm');
+    $('#btn-exit').onclick = () => confirmBox.classList.add('show');
+    $('#exit-no').onclick = () => confirmBox.classList.remove('show');
+    $('#exit-yes').onclick = () => {
+      confirmBox.classList.remove('show');
+      if (current) { current.abort(); current = null; }
+      Speech.stop();
+      renderHome();
+      show('screen-home');
+    };
+  }
+
+  // ---------------- stickers ----------------
+  function renderStickers() {
+    const g = $('#sticker-grid');
+    g.innerHTML = '';
+    for (let d = 1; d <= 90; d++) {
+      const s = h('div', 'sticker' + (S.done[d] ? ' got' : ''), S.done[d] ? S.stickers[d] || '⭐' : '');
+      s.title = `Day ${d}`;
+      if (S.done[d]) s.onclick = () => { Sfx.pop(); s.classList.remove('bounce'); void s.offsetWidth; s.classList.add('bounce'); };
+      g.appendChild(s);
+    }
+    $('#sticker-sum').textContent = `${doneCount()} / 90`;
+  }
+
+  // ---------------- certificate ----------------
+  function showCertificate() {
+    const c = $('#certificate');
+    c.querySelector('.cert-name').textContent = S.settings.name;
+    c.querySelector('.cert-date').textContent = today();
+    c.classList.add('show');
+  }
+
+  // ---------------- parent gate & panel ----------------
+  function parentGate(onOk) {
+    const g = $('#gate');
+    const a = 4 + Math.floor(Math.random() * 6), b = 5 + Math.floor(Math.random() * 5);
+    const ans = a + b;
+    g.querySelector('.q').textContent = `家長確認：${a} + ${b} = ?`;
+    const opts = shuffle([ans, ans + 1, ans - 2, ans + 3]);
+    const row = g.querySelector('.opts');
+    row.innerHTML = '';
+    opts.forEach((n) => {
+      const btn = h('button', 'gate-opt', n);
+      btn.type = 'button';
+      btn.onclick = () => { g.classList.remove('show'); if (n === ans) onOk(); };
+      row.appendChild(btn);
+    });
+    g.classList.add('show');
+  }
+
+  function renderParent() {
+    const st = S.settings;
+    $('#p-name').value = st.name;
+    $('#p-rate').value = st.rate;
+    $('#p-rate-v').textContent = st.rate;
+    $('#p-zh').value = st.zh;
+    $('#p-cap').checked = st.captions;
+    $('#p-lock').checked = st.dailyLock;
+    $('#p-sfx').checked = st.sfx;
+    const vs = $('#p-voice');
+    vs.innerHTML = '<option value="">自動選擇</option>';
+    Speech.voices().forEach((v) => {
+      const o = h('option', '', `${v.name} (${v.lang})`);
+      o.value = v.name;
+      if (v.name === st.voice) o.selected = true;
+      vs.appendChild(o);
+    });
+    // progress
+    const nd = nextDay();
+    $('#p-progress').innerHTML = `已完成 <b>${doneCount()}</b> / 90 天 · 下一課：${nd ? `第 ${nd} 天（${C.LESSONS[nd - 1].title}）` : '全部完成 🎉'}`;
+    const ul = $('#p-units');
+    ul.innerHTML = '';
+    C.UNITS.forEach((u, i) => {
+      const days = [1, 2, 3, 4, 5].map((d) => i * 5 + d);
+      const n = days.filter((d) => S.done[d]).length;
+      const words = (u.words || []).map((w) => w.en).join(', ');
+      const li = h('li', n === 5 ? 'ok' : '', `<b>Day ${days[0]}–${days[4]}</b> ${u.title}（${u.zh}）<span class="u-prog">${'●'.repeat(n)}${'○'.repeat(5 - n)}</span><br><small>${words || '綜合複習'}</small><br><small class="home-tip">🏠 ${u.home}</small>`);
+      ul.appendChild(li);
+    });
+    const sel = $('#p-jump');
+    sel.innerHTML = '';
+    C.LESSONS.forEach((L) => {
+      const o = h('option', '', `Day ${L.day} · ${L.title} (D${L.d})`);
+      o.value = L.day;
+      sel.appendChild(o);
+    });
+    if (nd) sel.value = nd;
+  }
+
+  function initParent() {
+    $('#btn-parent').onclick = () => parentGate(() => { renderParent(); show('screen-parent'); });
+    $('#p-back').onclick = () => { renderHome(); show('screen-home'); };
+    const st = () => S.settings;
+    $('#p-name').onchange = (e) => { st().name = e.target.value.trim() || 'sweetie'; save(); };
+    $('#p-rate').oninput = (e) => { st().rate = +e.target.value; Speech.rate = st().rate; $('#p-rate-v').textContent = st().rate; save(); };
+    $('#p-voice').onchange = (e) => { st().voice = e.target.value; Speech.pickVoice(st().voice); save(); };
+    $('#p-zh').onchange = (e) => { st().zh = e.target.value; save(); };
+    $('#p-cap').onchange = (e) => { st().captions = e.target.checked; save(); };
+    $('#p-lock').onchange = (e) => { st().dailyLock = e.target.checked; save(); };
+    $('#p-sfx').onchange = (e) => { st().sfx = e.target.checked; Sfx.enabled = st().sfx; save(); };
+    $('#p-test-voice').onclick = () => Speech.say(`Hello, ${st().name}! I'm Lulu. Let's play!`);
+    $('#p-unlock').onclick = () => { S.unlockDate = today(); save(); alert('已解鎖：今天可以再上一課新課程。'); };
+    $('#p-play').onclick = () => {
+      const d = +$('#p-jump').value;
+      runLesson(d, !!S.done[d] || d !== nextDay());
+    };
+    $('#p-mark').onclick = () => {
+      const d = +$('#p-jump').value;
+      for (let i = 1; i < d; i++) if (!S.done[i]) { S.done[i] = today(); S.stickers[i] = C.STICKERS[i - 1]; }
+      save(); renderParent();
+      alert(`已將第 1–${d - 1} 天標記為完成，下一課從第 ${d} 天開始。`);
+    };
+    $('#p-mic').onclick = async () => {
+      const out = $('#p-mic-out');
+      out.textContent = '請對平板說話…';
+      const r = await Mic.listen(4000, (lv) => { out.textContent = '音量 ' + '▮'.repeat(Math.round(lv * 10)); });
+      out.textContent = r === 'voice' ? '✅ 有偵測到聲音' : r === 'silence' ? '⚠️ 沒偵測到聲音（環境太安靜或太小聲）' : '❌ 麥克風不可用（需 https 或使用者拒絕權限）→ 課程會改用「✓ 她說了」按鈕';
+    };
+    $('#p-reset').onclick = () => {
+      if (!confirm('確定要清除全部進度與貼紙嗎？此動作無法復原。')) return;
+      const settings = S.settings;
+      S = JSON.parse(JSON.stringify(defaults));
+      S.settings = settings;
+      save(); renderParent();
+    };
+  }
+
+  // ---------------- boot ----------------
+  function boot() {
+    initStart();
+    initLesson();
+    initParent();
+    $('#btn-stickers').onclick = () => { renderStickers(); show('screen-stickers'); };
+    $('#stickers-back').onclick = () => show('screen-home');
+    $('#certificate').onclick = () => $('#certificate').classList.remove('show');
+    if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(() => {});
+    document.addEventListener('gesturestart', (e) => e.preventDefault());
+  }
+  boot();
+})();
