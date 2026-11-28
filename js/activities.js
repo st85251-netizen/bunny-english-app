@@ -123,53 +123,107 @@
     return b;
   }
 
-  // ---------- speaking moment (mic) ----------
+  // ---------- speaking drill: Lulu says it → she repeats it, several rounds; the tablet checks what it heard ----------
+  const GOOD = [['Good!', '說對了！'], ['Yes!', '對了！'], ['Great!', '很棒！'], ['Perfect!', '完全正確！']];
+  const ROUND_CUE = [null, ['Again!', '再一次！'], ['One more time!', '最後一次！'], ['Again!', '再一次！'], ['One more time!', '最後一次！']];
+
+  /** one listening window → 'ok' | 'wrong' | 'silence' | 'skip' | 'unavailable' */
+  async function listenOnce(ctx, ui, text) {
+    ui.mic.classList.add('on');
+    ui.heard.textContent = '';
+    let res;
+    if (ctx.recog && Recog.available) {
+      const r = await ctx.w(Promise.race([Recog.listen(6000), ui.manual]));
+      if (typeof r === 'string') res = r;
+      else if (r.status === 'heard') {
+        ui.heard.textContent = `聽到：「${r.alts[0]}」`;
+        res = Recog.judge(text, r.alts) ? 'ok' : 'wrong';
+      } else if (r.status === 'silence') res = 'silence';
+      else res = null; // recogniser not usable → fall back to "did she make a sound"
+    }
+    if (!res) {
+      const bar = ui.meter.querySelector('i');
+      const v = await ctx.w(Promise.race([
+        Mic.listen(5500, (lv) => { bar.style.width = Math.round(lv * 100) + '%'; }, () => ctx.aborted),
+        ui.manual,
+      ]));
+      bar.style.width = '0';
+      res = v === 'voice' ? 'ok' : v;
+    }
+    ui.mic.classList.remove('on');
+    if (res === 'unavailable') {
+      // no mic at all: the parent judges with the buttons
+      ui.ok.classList.add('pulse');
+      res = await ctx.w(ui.manual);
+      ui.ok.classList.remove('pulse');
+    }
+    ui.resetManual();
+    return res;
+  }
+
   async function sayMoment(ctx, box, text, visual, zhMeaning) {
+    text = cap(String(text).trim());
+    const bare = text.replace(/[.!?。！？]+$/, '');
     const wrap = h('div', 'say-wrap');
     if (visual) wrap.appendChild(visual);
     const mic = h('button', 'mic', '🎤');
     mic.type = 'button';
     const meter = h('div', 'meter', '<i></i>');
+    const heard = h('div', 'heard', '');
+    const rounds = h('div', 'rounds', '');
     const tools = h('div', 'say-tools');
+    const ok = h('button', 'small-btn', '✓ 說對了');
+    const no = h('button', 'small-btn', '✗ 不太對');
     const skip = h('button', 'small-btn', '跳過 ▶');
-    const did = h('button', 'small-btn', '✓ 她說了');
-    tools.append(did, skip);
-    wrap.append(mic, meter, tools);
+    tools.append(ok, no, skip);
+    wrap.append(mic, meter, rounds, heard, tools);
     box.appendChild(wrap);
 
-    let manual = null;
-    const manualP = new Promise((r) => { manual = r; });
-    skip.onclick = () => manual('skip');
-    did.onclick = () => manual('voice');
+    const ui = { mic, meter, heard, ok };
+    const armManual = () => {
+      ui.manual = new Promise((r) => { ok.onclick = () => r('ok'); no.onclick = () => r('wrong'); skip.onclick = () => r('skip'); });
+    };
+    ui.resetManual = armManual;
+    armManual();
 
-    for (let attempt = 0; attempt < 2; attempt++) {
-      await ctx.say(attempt === 0 ? `Say: ${text}` : `Listen. ${text}`,
-        Z(zhMeaning ? `「${text}」的意思是「${zhMeaning}」。` : '', 4));
-      await ctx.say('Your turn!', { rate: 0.95, zh: '換你說說看！對著平板大聲說。', zmin: attempt === 0 ? 2 : 4 });
-      mic.classList.add('on');
-      const bar = meter.querySelector('i');
-      const res = await ctx.w(Promise.race([
-        Mic.listen(5500, (lv) => { bar.style.width = Math.round(lv * 100) + '%'; }, () => ctx.aborted),
-        manualP,
-      ]));
-      mic.classList.remove('on');
-      bar.style.width = '0';
-      if (res === 'voice') {
-        await praise(ctx, attempt ? '' : `${text}!`, '你說得很好！');
-        return true;
+    const total = Math.max(1, ctx.repeats || 3);
+    rounds.innerHTML = '<i></i>'.repeat(total);
+    const dots = [...rounds.children];
+    let passes = 0;
+    for (let r = 0; r < total; r++) {
+      dots.forEach((d, i) => d.classList.toggle('now', i === r));
+      // 1) Lulu says it
+      if (r === 0) {
+        await ctx.say(text, { rate: 0.8, zh: zhMeaning ? `「${text}」的意思是「${zhMeaning}」。` : '', zmin: 3 });
+        await ctx.say('Your turn! Say it.', Z('換你說說看！對著平板大聲說。', r === 0 ? 2 : 4));
+      } else {
+        const [cueEn, cueZh] = ROUND_CUE[r] || ROUND_CUE[1];
+        await ctx.say(cueEn, Z(cueZh, 4));
+        await ctx.say(text, { rate: 0.8 });
       }
+      // 2) she repeats it, the tablet listens
+      const res = await listenOnce(ctx, ui, text);
       if (res === 'skip') return false;
-      if (res === 'unavailable') {
-        // no mic: wait for the parent's button (or skip)
-        did.classList.add('pulse');
-        const r = await ctx.w(manualP);
-        if (r === 'voice') await praise(ctx, '', '你說得很好！');
-        return r === 'voice';
+      const last = r === total - 1;
+      if (res === 'ok') {
+        passes++;
+        dots[r].classList.add('pass');
+        Sfx.ding();
+        Teacher.flash('happy', 900);
+        if (!last) { const [en, zh] = pick(GOOD); await ctx.say(en, Z(zh)); }
+      } else if (res === 'wrong') {
+        dots[r].classList.add('try');
+        Sfx.boop();
+        if (!last) await ctx.say('Almost! Listen.', Z('差一點點！再聽老師說一次。', 2));
+      } else if (!last) {
+        dots[r].classList.add('try');
+        await ctx.say("Let's try again.", Z('沒關係，跟著老師說。', 2));
       }
-      if (attempt === 0) await ctx.say("That's okay!", Z('沒關係！我們再聽一次，跟著說。', 2));
     }
-    await ctx.say(`Good listening! ${text}.`, Z('你聽得很認真！沒說也沒關係喔。'));
-    return false;
+    // 3) always end on a happy note
+    if (passes > 0) await praise(ctx, `${bare}!`, passes === total ? '每一次都說對了！' : '你說得很好！');
+    else await ctx.say(`Good try! ${bare}.`, Z('有試就很棒！我們下次再練習。'));
+    return passes > 0;
   }
 
   // ---------- activities ----------
@@ -245,6 +299,9 @@
       Sfx.pop();
       await ctx.say(`${cap(w.en)}!`, { rate: 0.75, zh: `${w.zh}！`, zmin: 4 });
       if (w.num) { await countDots(c, w.num, ctx); }
+      // every new word: Lulu says it, she repeats it (3 rounds, checked by the tablet)
+      c.classList.remove('pop-in');
+      await sayMoment(ctx, box, cap(w.en), c, zw(w));
       confetti(ctx.root, 6);
       await wait(300);
     }

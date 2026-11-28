@@ -9,7 +9,7 @@
 
   // ---------------- state ----------------
   const defaults = {
-    settings: { name: 'sweetie', rate: 0.85, voice: '', zh: 'auto', zhVoice: 'auto', captions: true, dailyLock: true, sfx: true, recorded: true },
+    settings: { name: 'sweetie', rate: 0.85, voice: '', zh: 'auto', zhVoice: 'auto', captions: true, dailyLock: true, sfx: true, recorded: true, recog: true, repeats: 3 },
     done: {}, stickers: {}, lastNewDate: '', unlockDate: '',
   };
   let S = load();
@@ -19,7 +19,11 @@
       return Object.assign({}, defaults, s, { settings: Object.assign({}, defaults.settings, s.settings || {}) });
     } catch (e) { return JSON.parse(JSON.stringify(defaults)); }
   }
-  function save() { localStorage.setItem(KEY, JSON.stringify(S)); }
+  function save() {
+    try { localStorage.setItem(KEY, JSON.stringify(S)); return true; } catch (e) { return false; }
+  }
+  // ask the browser not to clear our data when the tablet is low on space
+  if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
 
   const doneCount = () => Object.keys(S.done).length;
   const nextDay = () => { for (let d = 1; d <= 90; d++) if (!S.done[d]) return d; return null; };
@@ -30,6 +34,8 @@
     if (v !== 'auto') return +v;
     return day <= 30 ? 4 : day <= 45 ? 3 : day <= 60 ? 2 : day <= 80 ? 1 : 0;
   };
+  // a short breath after every sentence; longer when the parent picks a slower speed
+  const pauseMs = () => Math.round(350 + Math.max(0, 0.85 - S.settings.rate) * 1800);
   const zhOn = (day) => S.settings.zh === 'on' || (S.settings.zh === 'auto' && day <= 30);
 
   // ---------------- screens ----------------
@@ -43,6 +49,7 @@
     $('#screen-start').addEventListener('click', () => {
       Sfx.unlock();
       Speech.unlock();
+      Speech.unlockAudio();
       Speech.init(S.settings.voice);
       Speech.rate = S.settings.rate;
       Speech.name = S.settings.name;
@@ -116,6 +123,8 @@
       day: L.day,
       name: S.settings.name,
       sticker,
+      recog: S.settings.recog,
+      repeats: +S.settings.repeats || 3,
       aborted: false,
       abort() { ctx.aborted = true; Speech.stop(); rejectAbort(ABORT); },
       check() { if (ctx.aborted) throw ABORT; },
@@ -125,6 +134,7 @@
         if (S.settings.captions && !(opts && opts.friend)) { bubble.textContent = text; bubble.classList.add('show'); }
         await ctx.w(Speech.say(text, opts));
         ctx.check();
+        await ctx.w(wait(pauseMs()));
         if (opts && opts.zh) await ctx.zh(opts.zh, opts.zmin || 4);
       },
       async zh(text, min) {
@@ -133,6 +143,7 @@
         if (S.settings.captions) { bubble.textContent = text; bubble.classList.add('show'); }
         await ctx.w(Speech.say(text, { lang: 'zh-TW' }));
         ctx.check();
+        await ctx.w(wait(pauseMs()));
       },
       hint(t) {
         hint.textContent = t && zhOn(L.day) ? t : '';
@@ -246,11 +257,16 @@
     g.classList.add('show');
   }
 
+  const speedLabel = (r) => (r <= 0.6 ? '最慢' : r <= 0.7 ? '很慢' : r <= 0.8 ? '慢' : r <= 0.9 ? '標準' : '快');
+
   function renderParent() {
     const st = S.settings;
     $('#p-name').value = st.name;
     $('#p-rate').value = st.rate;
-    $('#p-rate-v').textContent = st.rate;
+    $('#p-rate-v').textContent = speedLabel(st.rate);
+    $('#p-recog').checked = st.recog;
+    $('#p-repeats').value = String(st.repeats);
+    $('#p-recog-info').textContent = Recog.supported ? '這台平板支援語音辨識（需要網路）。' : '這個瀏覽器不支援語音辨識，會改成只偵測「有沒有出聲」，可由家長按 ✓ / ✗ 判斷。';
     $('#p-zh').value = st.zh;
     $('#p-zhv').value = st.zhVoice;
     $('#p-cap').checked = st.captions;
@@ -290,18 +306,37 @@
 
   function initParent() {
     $('#btn-parent').onclick = () => parentGate(() => { renderParent(); show('screen-parent'); });
-    $('#p-back').onclick = () => { renderHome(); show('screen-home'); };
     const st = () => S.settings;
-    $('#p-name').onchange = (e) => { st().name = e.target.value.trim() || 'sweetie'; Speech.name = st().name; save(); };
-    $('#p-rec').onchange = (e) => { st().recorded = e.target.checked; Speech.recorded = st().recorded; save(); };
-    $('#p-rate').oninput = (e) => { st().rate = +e.target.value; Speech.rate = st().rate; $('#p-rate-v').textContent = st().rate; save(); };
-    $('#p-voice').onchange = (e) => { st().voice = e.target.value; Speech.pickVoice(st().voice); save(); };
-    $('#p-zh').onchange = (e) => { st().zh = e.target.value; save(); };
-    $('#p-zhv').onchange = (e) => { st().zhVoice = e.target.value; save(); };
+    // read every field at once and save — runs on every keystroke/tap and again when leaving,
+    // because on iPad tapping a button does not blur a text box (so 'change' never fired before)
+    const readForm = () => {
+      const s = st();
+      s.name = $('#p-name').value.trim() || 'sweetie';
+      s.rate = +$('#p-rate').value;
+      s.voice = $('#p-voice').value;
+      s.zh = $('#p-zh').value;
+      s.zhVoice = $('#p-zhv').value;
+      s.captions = $('#p-cap').checked;
+      s.dailyLock = $('#p-lock').checked;
+      s.sfx = $('#p-sfx').checked;
+      s.recorded = $('#p-rec').checked;
+      s.recog = $('#p-recog').checked;
+      s.repeats = +$('#p-repeats').value;
+      Speech.name = s.name; Speech.rate = s.rate; Speech.recorded = s.recorded; Sfx.enabled = s.sfx;
+      $('#p-rate-v').textContent = speedLabel(s.rate);
+      const okSaved = save();
+      const t = $('#p-saved');
+      t.textContent = okSaved ? '✓ 已儲存' : '⚠️ 無法儲存（請關閉 Safari 的「私密瀏覽」）';
+      t.classList.add('show');
+      clearTimeout(t._h); t._h = setTimeout(() => t.classList.remove('show'), 1500);
+    };
+    const form = $('#screen-parent .parent-body');
+    form.addEventListener('input', (e) => { if (e.target.closest('label')) readForm(); });
+    form.addEventListener('change', (e) => { if (e.target.closest('label')) readForm(); });
+    $('#p-voice').addEventListener('change', () => Speech.pickVoice(st().voice));
+    $('#p-back').onclick = () => { if (document.activeElement) document.activeElement.blur(); readForm(); renderHome(); show('screen-home'); };
+    $('#p-test-speed').onclick = () => Speech.say("Look! It's an apple. Apple!");
     $('#p-test-zh').onclick = () => Speech.say(`${st().name}，我是兔兔老師，我們一起來玩英文！`, { lang: 'zh-TW' });
-    $('#p-cap').onchange = (e) => { st().captions = e.target.checked; save(); };
-    $('#p-lock').onchange = (e) => { st().dailyLock = e.target.checked; save(); };
-    $('#p-sfx').onchange = (e) => { st().sfx = e.target.checked; Sfx.enabled = st().sfx; save(); };
     $('#p-test-voice').onclick = () => Speech.say(`Hello, ${st().name}! I'm Lulu. Let's play!`);
     $('#p-unlock').onclick = () => { S.unlockDate = today(); save(); alert('已解鎖：今天可以再上一課新課程。'); };
     $('#p-play').onclick = () => {

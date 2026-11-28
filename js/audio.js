@@ -59,8 +59,8 @@
     recorded: true,      // parent setting: use recorded clips when available
     name: '',            // child's name: always spoken by the device voice (never recorded or published)
     onSegment: null,     // dev hook used to collect the list of lines to record
-    buffers: new Map(),
-    source: null,
+    el: null,            // one <audio> element: keeps the voice's pitch when slowed down
+    warmed: new Set(),
     token: 0,
     async loadManifest() {
       try {
@@ -69,26 +69,42 @@
       } catch (e) { /* no recordings: device voice only */ }
     },
     hasClips() { return !!(this.manifest && this.recorded && Object.keys(this.manifest.clips || {}).length); },
-    audioCtx() {
-      if (!Sfx.ctx) Sfx.unlock();
-      return Sfx.ctx;
+    audioEl() {
+      if (!this.el) {
+        const a = new Audio();
+        a.preload = 'auto';
+        a.preservesPitch = true; a.mozPreservesPitch = true; a.webkitPreservesPitch = true;
+        this.el = a;
+      }
+      return this.el;
     },
-    async buffer(key) {
-      if (this.buffers.has(key)) return this.buffers.get(key);
-      const p = fetch(`audio/${key}.mp3`)
-        .then((r) => { if (!r.ok) throw new Error('clip ' + r.status); return r.arrayBuffer(); })
-        .then((ab) => new Promise((res, rej) => this.audioCtx().decodeAudioData(ab, res, rej)));
-      this.buffers.set(key, p);
-      p.catch(() => this.buffers.delete(key));
-      if (this.buffers.size > 400) this.buffers.delete(this.buffers.keys().next().value);
-      return p;
+    /** call inside the first tap so iPad/Android allow later playback */
+    unlockAudio() {
+      const a = this.audioEl();
+      // 0.1 s of silence as a WAV blob
+      const n = 2400, buf = new ArrayBuffer(44 + n * 2), v = new DataView(buf);
+      const w = (o, s) => [...s].forEach((c, i) => v.setUint8(o + i, c.charCodeAt(0)));
+      w(0, 'RIFF'); v.setUint32(4, 36 + n * 2, true); w(8, 'WAVEfmt '); v.setUint32(16, 16, true); v.setUint16(20, 1, true);
+      v.setUint16(22, 1, true); v.setUint32(24, 24000, true); v.setUint32(28, 48000, true); v.setUint16(32, 2, true);
+      v.setUint16(34, 16, true); w(36, 'data'); v.setUint32(40, n * 2, true);
+      a.src = URL.createObjectURL(new Blob([buf], { type: 'audio/wav' }));
+      a.play().catch(() => {});
     },
-    /** warm up the clips a lesson will use */
+    /** speed factor for recordings: slider 0.85 = as recorded, lower = slower (pitch is kept) */
+    clipRate(opts) {
+      const f = this.rate / 0.85;
+      return opts && opts.lang === 'zh-TW' ? Math.min(1.1, Math.max(0.8, 0.4 + 0.6 * f)) : Math.min(1.25, Math.max(0.55, f));
+    },
+    /** warm up (download into the offline cache) the clips a lesson will use */
     prefetch(day) {
       if (!this.hasClips() || !this.manifest.days) return;
-      const keys = (this.manifest.days[day] || []).filter((k) => this.manifest.clips[k]);
+      const keys = (this.manifest.days[day] || []).filter((k) => this.manifest.clips[k] && !this.warmed.has(k));
       let i = 0;
-      const next = () => { if (i < keys.length) this.buffer(keys[i++]).catch(() => {}).then(next); };
+      const next = () => {
+        if (i >= keys.length) return;
+        const k = keys[i++];
+        fetch(`audio/${k}.mp3`).then((r) => { if (r.ok) this.warmed.add(k); }).catch(() => {}).then(next);
+      };
       for (let n = 0; n < 4; n++) next();
     },
     segments(text) {
@@ -104,7 +120,8 @@
     },
     stop() {
       this.token++;
-      if (this.source) { try { this.source.stop(); } catch (e) { /* already stopped */ } this.source = null; }
+      if (this.el) { try { this.el.pause(); } catch (e) { /* ignore */ } }
+      if (this.endClip) this.endClip();
       if (this.supported) speechSynthesis.cancel();
       this.emit('end');
     },
@@ -125,21 +142,33 @@
       }
       if (tok === this.token) this.emit('end', opts);
     },
-    async play(key, opts, tok) {
-      const buf = await this.buffer(key);
-      if (tok !== this.token) return;
-      const ctx = this.audioCtx();
-      if (ctx.state === 'suspended') await ctx.resume();
-      await new Promise((resolve) => {
-        const src = ctx.createBufferSource();
-        src.buffer = buf;
-        // parent's speed slider still works on recordings (0.85 = normal)
-        if (opts.lang !== 'zh-TW') src.playbackRate.value = Math.min(1.2, Math.max(0.75, this.rate / 0.85));
-        src.connect(ctx.destination);
-        const timer = setTimeout(resolve, (buf.duration / src.playbackRate.value) * 1000 + 1500);
-        src.onended = () => { clearTimeout(timer); if (this.source === src) this.source = null; resolve(); };
-        this.source = src;
-        src.start();
+    play(key, opts, tok) {
+      if (tok !== this.token) return Promise.resolve();
+      const a = this.audioEl();
+      return new Promise((resolve, reject) => {
+        let done = false, timer = null;
+        const end = (err) => {
+          if (done) return;
+          done = true;
+          clearTimeout(timer);
+          a.onended = a.onerror = a.onloadedmetadata = null;
+          if (this.endClip === end) this.endClip = null;
+          err ? reject(err) : resolve();
+        };
+        this.endClip = end;
+        a.onended = () => end();
+        a.onerror = () => end(new Error('clip failed'));
+        a.onloadedmetadata = () => {
+          clearTimeout(timer);
+          timer = setTimeout(() => end(), (a.duration / a.playbackRate) * 1000 + 2000);
+        };
+        timer = setTimeout(() => end(new Error('clip load timeout')), 8000);
+        a.src = `audio/${key}.mp3`;
+        const r = this.clipRate(opts);
+        a.defaultPlaybackRate = r;
+        a.playbackRate = r;
+        const p = a.play();
+        if (p && p.catch) p.catch((e) => end(e));
       });
     },
     tts(text, opts) {
@@ -225,6 +254,68 @@
     },
   };
 
+  // ---------------- Recog: did she say it right? (browser speech recognition) ----------------
+  // Lenient on purpose: a 4-year-old's speech is hard for any recogniser, so "close enough" counts.
+  const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+  const NUM = { 0: 'zero', 1: 'one', 2: 'two', 3: 'three', 4: 'four', 5: 'five', 6: 'six', 7: 'seven', 8: 'eight', 9: 'nine', 10: 'ten' };
+  const LETTER_NAMES = { a: 'a ay hey eh', b: 'b be bee', c: 'c see sea she', d: 'd dee the', e: 'e ee', f: 'f ef eff', g: 'g gee jee', h: 'h age aitch', i: 'i eye aye', j: 'j jay', k: 'k kay ok okay', l: 'l el elle', m: 'm em', n: 'n en and', o: 'o oh', p: 'p pee pea', q: 'q queue cue', r: 'r are our', s: 's es ess yes', t: 't tee tea', u: 'u you', v: 'v vee we', w: 'w double', x: 'x ex', y: 'y why', z: 'z zee zed' };
+  const STOP = new Set(['a', 'an', 'the', 'is', 'it', 'its', "it's", 'please']);
+  const words = (s) => String(s).toLowerCase().replace(/[^a-z0-9' ]+/g, ' ').split(/\s+/).filter(Boolean).map((w) => NUM[w] || w);
+  function lev(a, b) {
+    const d = Array.from({ length: a.length + 1 }, (_, i) => [i]);
+    for (let j = 1; j <= b.length; j++) d[0][j] = j;
+    for (let i = 1; i <= a.length; i++) for (let j = 1; j <= b.length; j++) d[i][j] = Math.min(d[i - 1][j] + 1, d[i][j - 1] + 1, d[i - 1][j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
+    return d[a.length][b.length];
+  }
+  function close(t, h) {
+    if (t === h) return true;
+    if (t.length === 1 && LETTER_NAMES[t]) return LETTER_NAMES[t].split(' ').includes(h);
+    if (t.length >= 3 && h.length >= 3 && (t.startsWith(h) || h.startsWith(t))) return true;
+    return t.length >= 4 && lev(t, h) <= (t.length >= 6 ? 2 : 1);
+  }
+  const Recog = {
+    supported: !!SR,
+    denied: false,
+    get available() { return this.supported && !this.denied && navigator.onLine !== false; },
+    /** true when at least half of the important words were heard */
+    judge(target, alts) {
+      let tw = words(target).filter((w) => !STOP.has(w));
+      if (!tw.length) tw = words(target);
+      let best = 0;
+      for (const alt of alts) {
+        const aw = words(alt);
+        const hit = tw.filter((t) => aw.some((h) => close(t, h))).length / tw.length;
+        best = Math.max(best, hit);
+      }
+      return best >= 0.5;
+    },
+    /** resolves { status: 'heard' | 'silence' | 'unavailable' | 'error', alts } */
+    listen(ms) {
+      return new Promise((res) => {
+        let r;
+        try { r = new SR(); } catch (e) { res({ status: 'unavailable', alts: [] }); return; }
+        r.lang = 'en-US'; r.interimResults = false; r.maxAlternatives = 5; r.continuous = false;
+        const alts = [];
+        let done = false, err = null;
+        const fin = () => {
+          if (done) return;
+          done = true;
+          clearTimeout(t);
+          try { r.abort(); } catch (e) { /* ignore */ }
+          if (err === 'not-allowed' || err === 'service-not-allowed') { Recog.denied = true; return res({ status: 'unavailable', alts }); }
+          if (alts.length) return res({ status: 'heard', alts });
+          if (err && err !== 'no-speech' && err !== 'aborted') return res({ status: 'error', alts });
+          res({ status: 'silence', alts });
+        };
+        r.onresult = (e) => { for (const result of e.results) for (let i = 0; i < result.length; i++) alts.push(result[i].transcript); };
+        r.onerror = (e) => { err = e.error; };
+        r.onend = fin;
+        const t = setTimeout(() => { try { r.stop(); } catch (e) { /* ignore */ } setTimeout(fin, 1200); }, ms);
+        try { r.start(); } catch (e) { err = 'start'; fin(); }
+      });
+    },
+  };
+
   // ---------------- Sfx ----------------
   const Sfx = {
     ctx: null, enabled: true,
@@ -266,6 +357,7 @@
 
   window.Speech = Speech;
   window.Mic = Mic;
+  window.Recog = Recog;
   window.Sfx = Sfx;
   window.wait = wait;
 })();

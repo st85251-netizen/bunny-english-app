@@ -1,5 +1,5 @@
 /* Offline cache: network first (always newest when online), cache when offline. */
-const VERSION = 'bunny-1795795727544';
+const VERSION = 'bunny-1795834014237';
 const FILES = ['./', './index.html', './css/style.css', './js/curriculum.js', './js/clipkey.js', './js/audio.js', './js/teacher.js', './js/activities.js', './js/app.js', './icon.svg', './manifest.webmanifest'];
 
 self.addEventListener('install', (e) => {
